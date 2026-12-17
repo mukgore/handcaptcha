@@ -5,3 +5,6 @@ attack-harness/models/
 
 __pycache__/
 
+
+server/private_answers/
+

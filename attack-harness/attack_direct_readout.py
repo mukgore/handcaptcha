@@ -14,19 +14,30 @@ Against the NEW server (server/index.cjs), the same requests 404: the
 landmarks never touch an HTTP route (server/clips.cjs reads them straight
 off disk). This script proves that negative, not just asserts it.
 
+Note on the OLD target's test fixture: as of the 2026-12-17 follow-up fix,
+the *_landmarks.json files were ALSO removed from this repo's own working
+tree (moved to the private github.com/mukgore/handcaptcha-answers repo --
+see attack_circle_lookup.py and ANSWERS_DIR in common.py). That means
+experiments/prod_live_motion/server.cjs, which serves straight out of this
+repo's root, no longer has anything to leak on its own. To still
+demonstrate what the OLD (still-exposed) architecture looked like, this
+script stages temporary copies from ANSWERS_DIR into the repo root just for
+the OLD server's lifetime, then removes them -- it is NOT re-adding them to
+git (nothing here touches the git index).
+
 Usage:
     python attack-harness/attack_direct_readout.py
 """
 import json
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import get
+from common import get, REPO_ROOT, ANSWERS_DIR
 
-REPO_ROOT = Path(__file__).parent.parent
 OLD_PORT, NEW_PORT = 8781, 8782
 
 
@@ -37,6 +48,24 @@ def start_node(script, port):
     )
     time.sleep(0.8)
     return proc
+
+
+def stage_legacy_exposure():
+    """Temporarily copies *_landmarks.json into REPO_ROOT (untracked, not
+    git-added) so the OLD static-server target has something to leak, as it
+    always would have before the 2026-12-17 ground-truth-relocation fix.
+    Returns the list of staged paths, for cleanup."""
+    if not ANSWERS_DIR.is_dir():
+        print(f"NOTE: {ANSWERS_DIR} not found -- can't stage the OLD target's fixture; "
+              f"clone github.com/mukgore/handcaptcha-answers (private) next to this repo first.")
+        return []
+    staged = []
+    for f in ANSWERS_DIR.glob("*_landmarks.json"):
+        dest = REPO_ROOT / f.name
+        if not dest.exists():
+            shutil.copy(f, dest)
+            staged.append(dest)
+    return staged
 
 
 def try_read_answer_key(base_url, label):
@@ -60,6 +89,7 @@ def try_read_answer_key(base_url, label):
 
 
 def main():
+    staged = stage_legacy_exposure()
     print("Starting legacy static server (OLD architecture) on", OLD_PORT)
     old = start_node(REPO_ROOT / "experiments" / "prod_live_motion" / "server.cjs", OLD_PORT)
     print("Starting server-verified build (NEW architecture) on", NEW_PORT)
@@ -85,6 +115,8 @@ def main():
     finally:
         old.terminate()
         new.terminate()
+        for f in staged:
+            f.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

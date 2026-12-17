@@ -14,9 +14,25 @@ node server/smoke_test.cjs [port]  # white-box end-to-end check (spawns its own 
 
 Serves the adapted client from `../experiments/secure_server/` at `/`, the
 pool's `.mp4` files at `/video/<file>`, and the API below. `pool_manifest.json`
-and every `*_landmarks.json` are read straight off disk by `clips.cjs` and are
-**not** reachable over HTTP — don't add them back to the static whitelist in
-`index.cjs`.
+is read straight off disk (clip metadata only, not secret). Every
+`*_landmarks.json` (the actual ground truth) is read from `ANSWERS_DIR` —
+**not** this repo — and is not reachable over HTTP; don't add it back to the
+static whitelist in `index.cjs`, and don't copy landmark files back into this
+repo's tracked tree (see "Ground truth location" below for why).
+
+### Ground truth location
+
+`ANSWERS_DIR` (env var, default `server/private_answers/`, gitignored) must
+point at a local copy of the 8 `*_landmarks.json` files. These used to live
+at this repo's root and were publicly committed there — see
+`../docs/security_remediation_2026-12-17.md`'s public-repository-exposure
+finding for why that defeated this whole server regardless of what it
+serves over HTTP. They now live in the separate private repo
+`github.com/mukgore/handcaptcha-answers`; clone it and point `ANSWERS_DIR`
+at it, or copy its files into `server/private_answers/` for local dev
+(`node server/smoke_test.cjs` and the attack-harness both already expect one
+of those two locations to have the files — see `attack-harness/common.py`'s
+`ANSWERS_DIR`).
 
 ## API
 
@@ -44,6 +60,8 @@ and every `*_landmarks.json` are read straight off disk by `clips.cjs` and are
   before running more than one server instance (e.g. behind a load
   balancer) — without it, each process generates its own random secret and
   tokens won't verify across instances.
+- `ANSWERS_DIR` — directory holding the 8 `*_landmarks.json` files. Default
+  `server/private_answers/`. See "Ground truth location" above.
 - `PORT` — alternative to the CLI arg.
 
 ## Out of scope (do not deploy as-is)
@@ -58,3 +76,18 @@ and every `*_landmarks.json` are read straight off disk by `clips.cjs` and are
   screen playing a recording (a "presentation attack" in the liveness-
   detection literature — materially harder than the in-browser replay this
   closes; see the sources cited in the docs).
+- An attacker who already has ground truth for a given clip/transition from
+  *any* source (not just the old public-repo exposure this follow-up
+  closed) still gets exactly one free, undetectable pass per
+  (clip, frame-range) before `scoring.fingerprintSegment` starts catching
+  repeats — see `attack-harness/attack_circle_lookup.py`'s result.
+- `hand_captcha_prod.html` at this repo's root no longer works standalone
+  on *this branch* (its `fetch()` calls for `*_landmarks.json` now 404,
+  same as everything else) — it was never modified, but the ground-truth
+  files it depends on were moved off this branch's tree. `main` is
+  untouched and the live/paper demo there is unaffected. `g4-handcaptcha-
+  source`'s **git history** (reachable from `main` and from commits before
+  this branch's deletion commit) still contains every `*_landmarks.json`
+  byte-for-byte; purging that is a separate, destructive (history-
+  rewriting, force-push) decision, not done as part of this fix — see the
+  docs' residual-risk section.

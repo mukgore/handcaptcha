@@ -1,16 +1,27 @@
-// Loads pool_manifest.json and every clip's *_landmarks.json straight off
-// disk (never through an HTTP route -- that direct-fetch route is exactly
-// what SEC-01 in docs/security_remediation_2026-12-17.md exploited) and
-// precomputes, once at startup, everything a session needs: both mirror
-// orientations of the per-frame landmark trace, and the clip's keyframe
-// indices. Ported from getBaseFromLandmarkData/getInfoFromLandmarkData/
-// findKeyframes in hand_captcha_prod.html (lines 253-292).
+// Loads pool_manifest.json (clip metadata only -- not secret) from the
+// public repo, and every clip's *_landmarks.json (the actual ground truth)
+// from ANSWERS_DIR, never through an HTTP route -- that direct-fetch route
+// was SEC-01. Precomputes, once at startup, everything a session needs:
+// both mirror orientations of the per-frame landmark trace, and the clip's
+// keyframe indices. Ported from getBaseFromLandmarkData/
+// getInfoFromLandmarkData/findKeyframes in hand_captcha_prod.html (lines
+// 253-292).
+//
+// ANSWERS_DIR must NOT be a path inside the public `handcaptcha` git tree.
+// The landmark files used to live at the repo root and were openly
+// committed there -- see docs/security_remediation_2026-12-17.md's "공개
+// 저장소 노출" section for why that defeated this server's whole point
+// regardless of what it serves over HTTP. They now live in the separate
+// private repo github.com/mukgore/handcaptcha-answers; point ANSWERS_DIR at
+// a local clone of it (or copy the 8 files into server/private_answers/,
+// which is gitignored, for local dev -- see server/README.md).
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const { LN, findKeyframes } = require('./scoring.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
+const ANSWERS_DIR = path.resolve(process.env.ANSWERS_DIR || path.join(__dirname, 'private_answers'));
 
 function extractFrames(d, mirror) {
     const info = d.video_info || {};
@@ -29,9 +40,9 @@ function loadClips() {
     const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'pool_manifest.json'), 'utf8'));
     const clips = new Map();
     for (const clip of manifest.clips) {
-        const landmarksPath = path.join(REPO_ROOT, clip.landmarks_file);
+        const landmarksPath = path.join(ANSWERS_DIR, clip.landmarks_file);
         if (!fs.existsSync(landmarksPath)) {
-            console.warn(`[clips] skipping ${clip.clip_id}: ${clip.landmarks_file} not found`);
+            console.warn(`[clips] skipping ${clip.clip_id}: ${clip.landmarks_file} not found under ANSWERS_DIR=${ANSWERS_DIR}`);
             continue;
         }
         const d = JSON.parse(fs.readFileSync(landmarksPath, 'utf8'));
@@ -52,4 +63,4 @@ function loadClips() {
     return clips;
 }
 
-module.exports = { loadClips, REPO_ROOT };
+module.exports = { loadClips, REPO_ROOT, ANSWERS_DIR };

@@ -31,9 +31,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import post
+from common import post, REPO_ROOT, ANSWERS_DIR
 
-REPO_ROOT = Path(__file__).parent.parent
 PORT = 8784
 
 
@@ -71,7 +70,7 @@ class Clip:
         self.clip_id = clip_id
         self.video_file = manifest_entry["video_file"]
         self.handedness = manifest_entry["handedness"]
-        d = json.loads((REPO_ROOT / manifest_entry["landmarks_file"]).read_text(encoding="utf8"))
+        d = json.loads((ANSWERS_DIR / manifest_entry["landmarks_file"]).read_text(encoding="utf8"))
         info = d.get("video_info", {})
         w, h = info.get("width", 720), info.get("height", 720)
         frames = []

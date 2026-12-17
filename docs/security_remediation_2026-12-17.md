@@ -5,9 +5,12 @@
 - 대상: `hand_captcha_prod.html`(repo root, 보존됨 — 작품설명서·논문 실험에 쓰인 버전) 및
   `pool_manifest.json`/`custom01~08_landmarks.json`/`custom01~08.mp4`.
 - 새로 추가된 코드: `server/`(검증 백엔드), `experiments/secure_server/`(동일 UI의 서버
-  연동 클라이언트), `attack-harness/`(5종 공격 실험).
+  연동 클라이언트), `attack-harness/`(6종 공격 실험).
 - 새 브랜치: `security/server-side-verification`. 논문·전시에 쓰인 `main` 브랜치의
-  `hand_captcha_prod.html`은 수정하지 않았다.
+  `hand_captcha_prod.html`은 수정하지 않았다 — 단, 이 브랜치 자체에서는 §1.3의 이유로
+  `*_landmarks.json`을 트리에서 제거했으므로, **이 브랜치의** `hand_captcha_prod.html`
+  사본은 더 이상 단독으로 동작하지 않는다(의도된 것: `main`은 그대로 보존됨).
+- 정답 데이터 분리 저장소: `github.com/mukgore/handcaptcha-answers`(private, 신규 생성).
 - 선행 자료: `codex` repo 브랜치 `audit/captcha-architecture-20261026`의
   `docs/captcha_architecture_and_repo_audit_2026-10-26.md`(이하 "선행 감사"). 이 문서가
   이미 식별한 SEC-01/POOL-01/SCORE-01/INPUT-01을 재검증·확장하고, 그 권고안(§4)을
@@ -53,6 +56,48 @@ SCORE-01(threshold가 공격 분류 기준으로 검증된 적 없음), INPUT-01
 상태였다(그 브랜치의 패치는 `dataset_pipeline`의 stage6/7 마스킹 버그 3건(MASK-01~03)
 대상으로, 이 문서가 다루는 실시간 검증 신뢰 경계 문제와는 다른 레이어다). 이번 작업은
 SEC-01/SCORE-01/INPUT-01/POOL-01을 실제로 닫는다.
+
+### 1.3 더 근본적인 노출: public 저장소 자체 (추가 발견, 2차 보완)
+
+서버를 다 만든 뒤 사용자 요청으로 `codex` repo에 이미 존재하던 "원 추적" 공격
+(`g4_lab/pixel_ablation.py` + `circle_lookup.py`, 손가락 관절 복원 없이 화면에 보이는
+검은 가림 원의 움직임만 OpenCV contour로 추적해 8개 클립 중 어떤 것인지 식별)을 포팅해
+실제로 돌려봤다. 식별 자체는 8/8로 재현됐으나, 더 중요한 건 **그 참조 라이브러리를
+어디서 구했는가**였다 — 원래 스크립트도, 이번에 포팅한 버전도 각 클립의 정답 좌표
+파일을 읽어야 했는데, **`mukgore/handcaptcha`가 public 저장소이고 `custom01~08_
+landmarks.json`이 지금도 그 저장소의 git 트리에 그대로 들어있었다**(`gh repo view
+mukgore/handcaptcha --json isPrivate` → `false`; `git show main:custom01_landmarks.json`
+로 전체 내용 확인). 즉 `git clone` 한 번이면 §1.1에서 막은 HTTP 경로를 거치지 않고도
+똑같은 정답을 구할 수 있었다 — **서버 쪽 수정은 노출 경로 중 하나만 닫은 것**이었다.
+
+`attack-harness/attack_circle_lookup.py`로 이 경로를 통해 구한 정답으로 실제 라이브
+서버를 공격한 결과(세션 8회, 클립 조합은 매번 랜덤): **8회 중 3회가 정상 토큰을 발급받고
+통과**했다. 이는 replay(§2.4)가 아니다 — 같은 (클립, 구간)을 "처음" 제출할 때는 진짜로
+정답을 맞힌 것과 서버 입장에서 구별할 수 없고, 추측도 필요 없으니 rate limit도 의미가
+없다. 8개 클립뿐이라 금방 구간이 겹쳐 나머지 5회는 `replay_detected`로 막혔지만, 겹치기
+전까지는 전부 통과한다.
+
+**조치**: `custom01~08_landmarks.json`을 별도 **private** 저장소
+`github.com/mukgore/handcaptcha-answers`로 분리하고, 이 브랜치의 `g4-handcaptcha-source`
+트리에서는 제거했다(`git rm`, 이 브랜치에만 적용 — `main`은 그대로). `server/clips.cjs`와
+`attack-harness/common.py`는 이제 `ANSWERS_DIR` 환경변수(기본값 `server/private_answers/`,
+gitignore됨)에서 읽는다. `attack_circle_lookup.py`를 `ANSWERS_DIR` 없이 재실행하면
+1단계(참조 라이브러리 구축)에서 바로 실패하는 것으로 확인했다.
+
+**이걸로 완전히 끝난 게 아니다** — 반드시 알아야 할 잔여 위험 두 가지:
+
+1. **git 히스토리는 그대로 남아있다.** `git rm`은 현재 트리에서만 지운다. `main`의 모든
+   과거 커밋, 그리고 이 브랜치 자신의 삭제 커밋 이전 커밋들에는 여전히 정답 파일 전체가
+   그대로 들어있고, `main`은 계속 public이다. 히스토리를 완전히 지우려면
+   BFG/`git filter-repo` 같은 도구로 재작성하고 **force-push**해야 하는데, 이는 기존
+   clone·fork·PR을 깨뜨리는 되돌리기 어려운 작업이라 이번 수정에 포함하지 않았다 —
+   사용자가 별도로 결정할 사안.
+2. **"구간당 1회 무료 통과"는 구조적으로 못 막는다.** 정답을 어떤 경로로든(이번처럼
+   public repo든, 다른 경로든) 가진 공격자는 그 (클립, 구간)을 처음 쓰는 순간은 항상
+   통과한다 — 핑거프린트 기반 재사용 탐지는 "이미 한 번 쓴 걸 또 쓰는" 경우만 잡을 수
+   있는 사후 탐지이기 때문이다. 이 공격 자체를 막는 유일한 방법은 정답이 애초에
+   공격자 손에 들어가지 않게 하는 것(§1.3의 조치)이지, 서버 쪽 탐지 로직을 더 정교하게
+   만드는 게 아니다.
 
 ## 2. 보완 설계와 근거
 
@@ -149,22 +194,31 @@ MediaPipe Hand Landmarker 등)은 위 분석 전반에서 그대로 전제했다
 
 ## 4. 한계 — 이번 보완이 닫지 못하는 것
 
-1. **화면 재촬영(presentation attack)**: 실제 카메라로 재생 화면을 다시 찍어 들여보내는
+1. **git 히스토리(§1.3)**: `main`과 이 브랜치의 과거 커밋에 정답 좌표 전체가 여전히
+   남아있다. 완전 제거는 history rewrite + force-push가 필요한 별도의 되돌리기 어려운
+   결정이다.
+2. **구간당 1회 무료 통과(§1.3)**: 정답을 어떤 식으로든 가진 공격자는 각 (클립, 구간)을
+   "처음" 제출할 때는 항상 통과한다 — 핑거프린트는 사후 재사용 탐지이지 사전 차단이
+   아니다. 근본 해법은 정답 비공개 유지뿐이다.
+3. **화면 재촬영(presentation attack)**: 실제 카메라로 재생 화면을 다시 찍어 들여보내는
    공격은 이번 replay-핑거프린트 방어의 범위 밖이다(§2.4 인용 참고). 전용 liveness 연구가
    필요한 별도 문제다.
-2. **MIN_SUBMETRIC_A·ramp-signature는 placeholder/advisory**: 정식 데이터 기반 임계값
+4. **MIN_SUBMETRIC_A·ramp-signature는 placeholder/advisory**: 정식 데이터 기반 임계값
    연구가 아니다. `attack-harness`로 공격자·사람 양쪽의 분포를 더 모아 보정할 것.
-3. **운영 등급 아님**: `server/README.md` "Out of scope" 참고 — TLS 종단, per-IP 레이트
+5. **운영 등급 아님**: `server/README.md` "Out of scope" 참고 — TLS 종단, per-IP 레이트
    리밋, 다중 인스턴스 세션 저장소는 모두 빠져 있다.
-4. **풀 크기(POOL-01)**: 여전히 8개 클립. Replay 방어는 "녹화 후 무한 재생"은 막지만,
+6. **풀 크기(POOL-01)**: 여전히 8개 클립. Replay 방어는 "녹화 후 무한 재생"은 막지만,
    "사람 한 명이 8개를 매번 새로 수행"하는 공격까지 막지는 못한다 — 근본 해법은 작품설명서
    §6-나-3이 이미 제안한 풀 확장(HAGRID 데이터셋 등)이다.
 
 ## 5. 실험 결과
 
-`attack-harness/README.md`에 5종 공격(정답 직접 읽기/oracle 탐색/replay/MediaPipe
-온라인/HaMeR 온라인)의 재현 가능한 실행 방법과 2026-12-17 실측 결과 표가 있다. 요약:
-정답 직접 읽기·oracle 탐색·replay는 모두 실제로 실행해 신버전에서 차단됨을 확인했고,
-MediaPipe 온라인 공격은 2/2 실패(가림 상태에서 손 인식 자체에 실패 — 작품설명서 표 9와
-일치), HaMeR 온라인 공격은 외부 HaMeR 설치가 필요해 이번 환경에서는 실행하지 못했다
-(기존 repo의 HaMeR 도구들과 동일한 제약).
+`attack-harness/README.md`에 6종 공격(정답 직접 읽기/oracle 탐색/replay/MediaPipe
+온라인/HaMeR 온라인/원 추적)의 재현 가능한 실행 방법과 2026-12-17 실측 결과 표가 있다.
+요약: 정답 직접 읽기·oracle 탐색·replay는 모두 실제로 실행해 신버전에서 차단됨을
+확인했고, MediaPipe 온라인 공격은 2/2 실패(가림 상태에서 손 인식 자체에 실패 —
+작품설명서 표 9와 일치), HaMeR 온라인 공격은 외부 HaMeR 설치가 필요해 이번 환경에서는
+실행하지 못했다(기존 repo의 HaMeR 도구들과 동일한 제약). 원 추적 공격은 손동작 복원
+없이 클립 식별 8/8을 재현했고, 그 식별에 쓴 정답 출처(당시 public이던 이 저장소 자체)를
+추적해 §1.3의 2차 보완(정답 데이터 private 분리)으로 이어졌다 — 그 보완 이후에는
+동일 스크립트가 참조 라이브러리 구축 단계에서부터 실패한다.
