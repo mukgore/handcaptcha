@@ -1,0 +1,7 @@
+# Downloaded model assets -- see attack-harness/README.md for the source URL.
+# Not vendored: it's a multi-MB binary from Google's public model bucket,
+# trivially re-downloadable, and not something this repo should carry.
+attack-harness/models/
+
+__pycache__/
+

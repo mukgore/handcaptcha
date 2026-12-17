@@ -1,0 +1,60 @@
+# Server-side verification backend
+
+Closes the vulnerabilities documented in
+`../docs/security_remediation_2026-12-17.md`: the client no longer ever
+receives per-frame ground-truth coordinates, the scoring inputs are private,
+and pass/fail + one-time-token issuance happen here, not in the browser.
+
+## Run
+
+```
+node server/index.cjs [port]       # default 8773
+node server/smoke_test.cjs [port]  # white-box end-to-end check (spawns its own server)
+```
+
+Serves the adapted client from `../experiments/secure_server/` at `/`, the
+pool's `.mp4` files at `/video/<file>`, and the API below. `pool_manifest.json`
+and every `*_landmarks.json` are read straight off disk by `clips.cjs` and are
+**not** reachable over HTTP — don't add them back to the static whitelist in
+`index.cjs`.
+
+## API
+
+- `POST /api/challenge {hand}` → `{sessionId, totalKeyframes, current}` — picks
+  2 of the pool's clips server-side and reveals only stage 0's public
+  descriptor (video file / mirror / time), never a coordinate.
+- `POST /api/match {sessionId, kfIdx, lm}` → `{matched, advanced?, next?, done?}` —
+  boolean-only oracle, rate-limited to one accepted query per
+  `MIN_MATCH_POLL_INTERVAL_MS` (120ms) and capped at
+  `MAX_MATCH_ATTEMPTS_PER_KEYFRAME` (150) per stage (`sessions.cjs`). The
+  *next* stage's descriptor is only revealed once the current one is
+  confirmed matched (serial reveal, see docs for the multi-step-CAPTCHA
+  prior art this follows).
+- `POST /api/submit {sessionId, segments}` → score breakdown + `token` if
+  passed. Refuses to score anything unless the server's own stage tracker
+  shows every stage was actually matched first (`stages_not_cleared`), and
+  rejects any segment whose trajectory fingerprint matches a previously
+  accepted one for that exact clip/frame-range (`replay_detected`).
+- `POST /api/consume {token}` → one-time use; stands in for whatever a real
+  deployment gates behind the CAPTCHA.
+
+## Environment
+
+- `CAPTCHA_TOKEN_SECRET` — HMAC key for token signing. Set this explicitly
+  before running more than one server instance (e.g. behind a load
+  balancer) — without it, each process generates its own random secret and
+  tokens won't verify across instances.
+- `PORT` — alternative to the CLI arg.
+
+## Out of scope (do not deploy as-is)
+
+- No TLS termination — put this behind a reverse proxy.
+- No per-IP rate limiting / DDoS protection.
+- In-memory, single-process session/token/fingerprint store
+  (`sessions.cjs`) — a restart loses all state, and it does not
+  horizontally scale. Swap in Redis/a real DB before running more than one
+  instance.
+- No defense against a replay performed by pointing a real camera at a
+  screen playing a recording (a "presentation attack" in the liveness-
+  detection literature — materially harder than the in-browser replay this
+  closes; see the sources cited in the docs).
