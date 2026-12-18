@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>손 동작 CAPTCHA (서버 검증판 · 자연스러운 전환)</title>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+    <script src="https://unpkg.com/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js" crossorigin="anonymous"></script>
+    <style>
+        *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+        :root{--bg:#f8f9fb;--surface:#fff;--primary:#2563eb;--primary-hover:#1d4ed8;--danger:#dc2626;--success:#16a34a;--text:#1e293b;--text-secondary:#64748b;--border:#e2e8f0;--radius:12px;--shadow:0 1px 3px rgba(0,0,0,.08),0 4px 12px rgba(0,0,0,.04);--accent:#f59e0b}
+        body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text);height:100dvh;overflow:hidden;display:flex;flex-direction:column}
+        .header{background:var(--surface);border-bottom:1px solid var(--border);padding:14px 24px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:100}
+        .header-icon{width:32px;height:32px;background:var(--primary);border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:16px;font-weight:700}
+        .header-title{font-weight:700;font-size:16px}
+        .header-badge{margin-left:auto;font-size:11px;padding:3px 10px;background:#eff6ff;color:#1e40af;border-radius:20px;font-weight:600}
+        .intro-banner{background:#eff6ff;color:#1e40af;border-bottom:1px solid #bfdbfe;padding:10px 20px;display:flex;align-items:center;justify-content:center;gap:14px;font-size:13px;font-weight:500;text-align:center;flex-shrink:0;transition:opacity .4s ease,max-height .4s ease,padding .4s ease;max-height:60px;overflow:hidden}
+        .intro-banner.hidden{opacity:0;max-height:0;padding-top:0;padding-bottom:0;border-bottom-width:0}
+        .intro-close{background:none;border:none;color:#1e40af;font-size:18px;line-height:1;cursor:pointer;padding:0 4px;flex-shrink:0}
+        .btn{display:inline-flex;align-items:center;justify-content:center;padding:12px 32px;border-radius:10px;font-family:inherit;font-size:15px;font-weight:600;border:none;cursor:pointer;transition:all .15s;gap:8px}
+        .btn:active{transform:scale(.97)}.btn-primary{background:var(--primary);color:#fff}.btn-primary:hover{background:var(--primary-hover)}.btn-lg{padding:14px 40px;font-size:16px}
+        .screen{display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;padding:32px 24px;overflow-y:auto;min-height:0}
+        .screen.active{display:flex}
+        .trial-container{display:none;flex:1;flex-direction:column;width:100%;min-height:0;overflow:hidden}
+        .trial-container.active{display:flex}
+        .trial-content{display:flex;flex:1;gap:16px;padding:16px;overflow:hidden}
+        .trial-panel{flex:1;display:flex;flex-direction:column;background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;min-height:0}
+        .panel-header{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+        .panel-title{font-weight:600;font-size:14px}
+        .panel-badge{font-size:12px;padding:3px 10px;background:#f1f5f9;border-radius:20px;color:var(--text-secondary);font-weight:500}
+        .ref-area{flex:1;display:flex;align-items:center;justify-content:center;background:#0f172a;position:relative;min-height:0}
+        .ref-area video{width:100%;height:100%;object-fit:contain;transition:opacity .4s ease}
+        .ref-area video.lost{opacity:.35}
+        .keyframe-label{position:absolute;top:12px;left:12px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;padding:4px 10px;border-radius:6px;font-weight:500;z-index:5}
+        .match-indicator{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);padding:6px 16px;border-radius:20px;font-size:13px;font-weight:600;z-index:5;transition:all .2s}
+        .match-indicator.waiting{background:rgba(245,158,11,.9);color:#fff}
+        .match-indicator.matched{background:rgba(22,163,74,.9);color:#fff}
+        .match-indicator.recording{background:rgba(220,38,38,.9);color:#fff;animation:pulse 1s infinite}
+        .match-indicator.playing{background:rgba(37,99,235,.9);color:#fff}
+        @keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}
+        .camera-area{flex:1;display:flex;align-items:center;justify-content:center;background:#0f172a;position:relative;min-height:0}
+        .camera-area canvas{width:100%;height:100%;object-fit:contain}
+        .camera-area video{display:none}
+        .camera-placeholder{color:#94a3b8;text-align:center;font-size:14px;padding:24px}
+        .kf-progress{display:flex;gap:8px;justify-content:center;padding:10px;flex-shrink:0;flex-wrap:wrap}
+        .kf-step{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-secondary)}
+        .kf-dot{width:28px;height:28px;border-radius:50%;border:2px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;transition:all .3s}
+        .kf-dot.active{border-color:var(--accent);background:#fef3c7;color:#92400e}
+        .kf-dot.done{border-color:var(--success);background:#dcfce7;color:#166534}
+        .kf-dot.rec{border-color:var(--danger);background:#fee2e2;color:#991b1b;animation:pulse 1s infinite}
+        .kf-arrow{color:var(--border);font-size:16px}
+        .status-bar{padding:8px 16px;text-align:center;font-size:13px;font-weight:500;flex-shrink:0}
+        .status-bar.waiting{background:#fef3c7;color:#92400e}
+        .status-bar.recording{background:#fee2e2;color:#991b1b}
+        .status-bar.playing{background:#dbeafe;color:#1e40af}
+        .status-bar.complete{background:#dcfce7;color:#166534;font-weight:700}
+        .loading-overlay{position:fixed;inset:0;background:rgba(255,255,255,.9);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:1000;gap:16px}
+        .loading-overlay.hidden{display:none}
+        .spinner{width:40px;height:40px;border:3px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite}
+        @keyframes spin{to{transform:rotate(360deg)}}
+        .result-card{background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);padding:32px;max-width:480px;width:100%}
+        .result-card h2{font-size:20px;font-weight:700;margin-bottom:20px;text-align:center}
+        .score-row{display:flex;justify-content:space-between;padding:10px 0;font-size:14px;border-bottom:1px solid var(--border)}
+        .score-row:last-child{border-bottom:none}
+        .score-row .label{color:var(--text-secondary)}.score-row .value{font-weight:600}
+        .score-final{display:flex;justify-content:space-between;padding:14px 0;font-size:16px;font-weight:700;border-top:2px solid var(--primary);margin-top:8px}
+        .verdict{text-align:center;padding:20px;margin-top:16px;border-radius:10px;font-size:18px;font-weight:700}
+        .verdict.pass{background:#dcfce7;color:#166534;border:1px solid #bbf7d0}
+        .verdict.fail{background:#fee2e2;color:#991b1b;border:1px solid #fecaca}
+        .verdict.logged{background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe}
+        .btn-row{display:flex;gap:10px;justify-content:center;margin-top:20px}
+        .redirect-msg{text-align:center;color:var(--text-secondary);font-size:13px;margin-top:12px}
+        @media(max-width:768px){.trial-content{flex-direction:column;padding:6px;gap:6px}.trial-panel{flex:1 1 0;min-height:0}.header{padding:8px 12px}.header-title{font-size:14px}.panel-header{padding:6px 12px}.btn{padding:9px 20px;font-size:14px}}
+    </style>
+</head>
+<body>
+<div class="loading-overlay" id="loadingOverlay"><div class="spinner"></div><p style="font-size:14px;color:var(--text-secondary)">MediaPipe 모델 로딩 중...</p></div>
+<div class="header"><div class="header-icon">H</div><div class="header-title">손 동작 CAPTCHA</div><div class="header-badge">자연스러운 전환 (smooth)</div></div>
+<div class="intro-banner" id="introBanner">
+    <span>🖐️ 화면의 목표 자세를 순서대로 따라 하면 CAPTCHA가 완료됩니다.</span>
+    <button class="intro-close" id="introClose" aria-label="안내 닫기">×</button>
+</div>
+
+<div class="trial-container active" id="screenTrial">
+    <div class="kf-progress" id="kfProgress"></div>
+    <div class="trial-content">
+        <div class="trial-panel">
+            <div class="panel-header"><span class="panel-title">📌 목표 자세</span><span class="panel-badge" id="kfLabel">준비 중</span></div>
+            <div class="ref-area">
+                <video id="refVideo" muted playsinline></video>
+                <div class="keyframe-label" id="kfInfo"></div>
+                <div class="match-indicator waiting" id="matchInd">손을 비춰주세요</div>
+            </div>
+        </div>
+        <div class="trial-panel">
+            <div class="panel-header"><span class="panel-title">📷 카메라</span><span class="panel-badge" id="frameCounter">0 프레임</span></div>
+            <div class="camera-area"><video id="cameraVideo" playsinline autoplay></video><canvas id="cameraCanvas"></canvas><div class="camera-placeholder" id="cameraPlaceholder">카메라 초기화 중...</div></div>
+            <div class="status-bar waiting" id="statusBar">손을 비춰주세요</div>
+        </div>
+    </div>
+</div>
+
+<div class="screen" id="screenResult">
+    <div class="result-card">
+        <h2 id="resultTitle">📊 CAPTCHA 결과 (서버 판정)</h2>
+        <div class="score-row"><span class="label">인식 프레임</span><span class="value" id="resDetection">-</span></div>
+        <div class="score-row"><span class="label">DTW-관절 (×0.38)</span><span class="value" id="resDtwAngle">-</span></div>
+        <div class="score-row"><span class="label">Accel (×0.37)</span><span class="value" id="resAccel">-</span></div>
+        <div class="score-row"><span class="label">관절 (×0.25)</span><span class="value" id="resAngle">-</span></div>
+        <div class="score-final"><span>최종 CAPTCHA 점수</span><span id="resFinal">-</span></div>
+        <div class="verdict" id="verdict"></div>
+        <div class="redirect-msg" id="protectedActionMsg"></div>
+        <div class="redirect-msg" id="redirectMsg"></div>
+        <div class="btn-row">
+            <button class="btn btn-primary btn-lg" onclick="location.reload()">다시 시작하기</button>
+        </div>
+    </div>
+</div>
+
+<script>
+// ===== Server-verified build: "기존 방식(crossfade)" 전환 변형 =====
+// experiments/secure_server/index.html(두 전환 변형으로 분리되기 전의 원본)과
+// 동일. 서버 server/index.cjs에 transitionMode:'crossfade'를 명시적으로 보내는
+//것 외에 로직 차이는 없다 -- 전환 지점 자체는 server/index.cjs의
+// buildKeyframes()가 결정하며, 이 모드에서는 findKeyframes()가 고른 각 클립의
+// 원래 처음/마지막 키프레임을 그대로 이어붙인다(자세 거리 매칭 없음).
+// 2차 확장 계획 §B 참고.
+const MATCH_POLL_INTERVAL_MS = 180;
+const HANDEDNESS_SWAP = {Left:'right', Right:'left'};
+const HANDEDNESS_COMMIT_N = 8;
+const HANDEDNESS_MIN_SCORE = 0.7;
+const GHOST_FALLBACK_DELAY_MS = 300;
+const TRANSITION_MODE = 'smooth';
+
+let selectedHand = null;
+let sessionId = null, totalKeyframes = 0, revealed = [];
+let hands = null, camStream = null, animId = null;
+let keyframes = [];
+let kfIdx = 0;
+let phase = 'idle';
+let recStart = 0, segments = [], curSegFrames = [];
+let videoPlaying = false;
+let handednessBuffer = [];
+let handLostSince = null, lostIndicatorShown = false;
+let lastPollAt = 0, pollInFlight = false;
+
+const rv = document.getElementById('refVideo');
+const cv = document.getElementById('cameraVideo');
+const cc = document.getElementById('cameraCanvas');
+const ctx = cc.getContext('2d');
+
+async function api(path, body) {
+    const r = await fetch(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body || {}) });
+    return { status: r.status, body: await r.json() };
+}
+
+async function startSession() {
+    const { body } = await api('/api/challenge', { hand: selectedHand, transitionMode: TRANSITION_MODE, source: 'human' });
+    sessionId = body.sessionId; totalKeyframes = body.totalKeyframes;
+    revealed = new Array(totalKeyframes).fill(null);
+    revealed[0] = body.current;
+    keyframes = revealed;
+    const prog = document.getElementById('kfProgress');
+    prog.innerHTML = Array.from({length: totalKeyframes}, (_, i) => {
+        const arrow = i < totalKeyframes-1 ? '<span class="kf-arrow">→</span>' : '';
+        return `<div class="kf-step"><div class="kf-dot" id="kfd${i}">${i+1}</div>${arrow}</div>`;
+    }).join('');
+}
+
+function startRealChallenge(){
+    segments = []; kfIdx = 0; curSegFrames = [];
+    document.getElementById('frameCounter').textContent = '0 프레임';
+    showKeyframeImage(0);
+    phase = 'matching';
+    updateMatchIndicator('waiting', '자세를 맞춰주세요');
+    setS('waiting', '목표 동작을 따라해주세요');
+}
+
+function showKeyframeImage(idx){
+    const kf = revealed[idx];
+    if (!kf) return;
+    document.getElementById('kfLabel').textContent = `자세 ${idx+1}/${totalKeyframes}`;
+    document.getElementById('kfInfo').textContent = `구간 ${idx+1}`;
+    rv.pause();
+    rv.style.transform = kf.mirror ? 'scaleX(-1)' : 'none';
+    const src = '/video/' + kf.videoFile;
+    if (!rv.src.endsWith(src)) { rv.src = src; rv.load(); rv.oncanplay = () => { rv.currentTime = kf.time; rv.oncanplay = null; }; }
+    else rv.currentTime = kf.time;
+    updateDots(idx);
+}
+function updateDots(activeIdx){
+    for (let i=0;i<totalKeyframes;i++) document.getElementById('kfd'+i).className = 'kf-dot'+(i<activeIdx?' done':i===activeIdx?' active':'');
+}
+function updateMatchIndicator(cls, text){ const mi=document.getElementById('matchInd'); mi.className='match-indicator '+cls; mi.textContent=text; }
+function setS(t,h){ const s=document.getElementById('statusBar'); s.className='status-bar '+t; s.innerHTML=h; }
+function dismissIntroBanner(){ document.getElementById('introBanner').classList.add('hidden'); }
+
+function onFirstKeyframeMatched(next){
+    document.getElementById('kfd0').className = 'kf-dot done';
+    dismissIntroBanner();
+    beginNextTransition(next);
+}
+
+function beginNextTransition(next){
+    phase = 'recording';
+    videoPlaying = false;
+    recStart = performance.now();
+    curSegFrames = [];
+
+    const prevIdx = kfIdx;
+    kfIdx++;
+    if (next) revealed[kfIdx] = next;
+
+    if (kfIdx >= totalKeyframes) { finishAndSubmit(); return; }
+
+    document.getElementById('kfLabel').textContent = `자세 ${kfIdx+1}/${totalKeyframes}`;
+    updateDots(kfIdx);
+    document.getElementById('kfd'+prevIdx).className = 'kf-dot rec';
+    updateMatchIndicator('playing', '▶ 영상 재생 중...');
+    setS('playing', '영상을 보면서 다음 자세를 준비하세요');
+
+    const toKf = revealed[kfIdx];
+    rv.style.transform = toKf.mirror ? 'scaleX(-1)' : 'none';
+    videoPlaying = true;
+    rv.play().catch(()=>{});
+    const stopTime = toKf.time;
+    const playDeadline = performance.now() + 5000;
+    const checkLoop = () => {
+        if (rv.currentTime >= stopTime - 0.05 || rv.error || performance.now() > playDeadline) {
+            rv.pause();
+            videoPlaying = false;
+            updateMatchIndicator('recording', '자세를 맞춰주세요');
+            setS('recording', '영상이 멈췄습니다. 자세를 따라하세요');
+        } else requestAnimationFrame(checkLoop);
+    };
+    checkLoop();
+}
+
+function onTransitionMatched(reachedIdx, nextDescriptor, done){
+    segments.push({ fromKf: reachedIdx-1, toKf: reachedIdx, frames: curSegFrames.slice() });
+    document.getElementById('kfd'+(reachedIdx-1)).className = 'kf-dot done';
+    if (done) {
+        document.getElementById('kfd'+reachedIdx).className = 'kf-dot done';
+        phase = 'done';
+        updateMatchIndicator('matched', '완료');
+        setS('complete', '✅ 모든 동작이 완료되었습니다!');
+        setTimeout(finishAndSubmit, 400);
+    } else {
+        beginNextTransition(nextDescriptor);
+    }
+}
+
+function maybeShowLostIndicator(){
+    if (phase !== 'matching' && phase !== 'recording') return;
+    if (handLostSince === null) handLostSince = performance.now();
+    if (!lostIndicatorShown && performance.now() - handLostSince > GHOST_FALLBACK_DELAY_MS) {
+        lostIndicatorShown = true;
+        rv.classList.add('lost');
+        setS('waiting', '손이 보이지 않아요. 화면 속 자세를 참고해 다시 비춰주세요');
+    }
+}
+function maybeHideLostIndicator(){
+    handLostSince = null;
+    if (!lostIndicatorShown) return;
+    lostIndicatorShown = false;
+    rv.classList.remove('lost');
+}
+
+async function pollMatch(userLm){
+    const now = performance.now();
+    if (pollInFlight || now - lastPollAt < MATCH_POLL_INTERVAL_MS) return;
+    lastPollAt = now; pollInFlight = true;
+    try {
+        const { status, body } = await api('/api/match', { sessionId, kfIdx, lm: userLm });
+        if (status === 429) { updateMatchIndicator('waiting', '잠시만요...'); return; }
+        if (!body.matched) { updateMatchIndicator('waiting', '자세를 맞춰주세요'); return; }
+        updateMatchIndicator('matched', '자세가 맞습니다');
+        if (body.advanced) {
+            if (phase === 'matching' && kfIdx === 0) onFirstKeyframeMatched(body.next);
+            else onTransitionMatched(kfIdx, body.next, body.done);
+        }
+    } catch (e) { /* transient network error -- next poll retries */ }
+    finally { pollInFlight = false; }
+}
+
+async function handleHandednessSample(rawLabel, rawScore){
+    if (selectedHand) return;
+    if (!rawLabel) return;
+    const trueSide = HANDEDNESS_SWAP[rawLabel];
+    if (!trueSide) return;
+    handednessBuffer.push({side: trueSide, score: rawScore || 0});
+    if (handednessBuffer.length > HANDEDNESS_COMMIT_N) handednessBuffer.shift();
+    if (handednessBuffer.length === HANDEDNESS_COMMIT_N) {
+        const allSame = handednessBuffer.every(b => b.side === handednessBuffer[0].side);
+        const avgScore = handednessBuffer.reduce((s,b)=>s+b.score,0) / handednessBuffer.length;
+        if (allSame && avgScore > HANDEDNESS_MIN_SCORE) {
+            selectedHand = handednessBuffer[0].side;
+            handednessBuffer = [];
+            await startSession();
+            startRealChallenge();
+        }
+    }
+}
+
+async function initMP(){
+    hands = new Hands({locateFile:f=>`https://unpkg.com/@mediapipe/hands@0.4.1675469240/${f}`});
+    hands.setOptions({maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.35, minTrackingConfidence:0.4});
+    hands.onResults(onRes);
+    await hands.initialize();
+    document.getElementById('loadingOverlay').classList.add('hidden');
+}
+async function initCam(){
+    try{
+        camStream = await navigator.mediaDevices.getUserMedia({video: {facingMode:'user', width:{ideal:640}, height:{ideal:480}}});
+        cv.srcObject = camStream; await cv.play();
+        cc.width = cv.videoWidth||640; cc.height = cv.videoHeight||480;
+        document.getElementById('cameraPlaceholder').style.display = 'none'; cc.style.display = 'block';
+        phase = 'detecting_hand';
+        (async function loop(){ if(cv.readyState>=2) await hands.send({image:cv}); animId = requestAnimationFrame(loop); })();
+    }catch(e){
+        document.getElementById('cameraPlaceholder').textContent = '카메라 접근이 거부되었습니다.';
+    }
+}
+
+function onRes(r){
+    const videoTrack = camStream ? camStream.getVideoTracks()[0] : null;
+    const settings = videoTrack ? videoTrack.getSettings() : {};
+    const isFront = settings.facingMode === 'user' || (videoTrack && videoTrack.label.toLowerCase().includes('front'));
+    const getX = (val) => isFront ? 1 - val : val;
+
+    const has = r.multiHandLandmarks && r.multiHandLandmarks.length > 0;
+    const lm = has ? r.multiHandLandmarks[0] : null;
+
+    ctx.save();
+    ctx.clearRect(0, 0, cc.width, cc.height);
+    if (isFront) { ctx.translate(cc.width, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(r.image, 0, 0, cc.width, cc.height);
+    ctx.restore();
+    if (has) {
+        const skelLm = lm.map(l => ({x: getX(l.x), y: l.y, z: l.z}));
+        drawConnectors(ctx, skelLm, HAND_CONNECTIONS, {color:'#00FF88', lineWidth:2});
+        drawLandmarks(ctx, skelLm, {color:'#FF4444', lineWidth:1, radius:3});
+    }
+
+    if (!has) {
+        if (phase === 'recording') curSegFrames.push({t: performance.now()-recStart, lm: null});
+        maybeShowLostIndicator();
+        return;
+    }
+    maybeHideLostIndicator();
+
+    const userLm = lm.map(l => [getX(l.x), l.y, l.z]);
+
+    if (phase === 'detecting_hand') {
+        const h = r.multiHandedness && r.multiHandedness[0];
+        handleHandednessSample(h ? h.label : null, h ? h.score : 0);
+        return;
+    }
+
+    if (phase === 'matching' && kfIdx === 0) {
+        pollMatch(userLm);
+        return;
+    }
+
+    if (phase === 'recording') {
+        curSegFrames.push({t: performance.now()-recStart, lm: userLm});
+        document.getElementById('frameCounter').textContent = curSegFrames.length + ' 프레임';
+        if (videoPlaying) return;
+        pollMatch(userLm);
+    }
+}
+
+async function finishAndSubmit(){
+    if (animId) cancelAnimationFrame(animId);
+    if (camStream) camStream.getTracks().forEach(t => t.stop());
+
+    const { body: result } = await api('/api/submit', { sessionId, segments });
+
+    // COLLECT_ONLY server mode returns {logged, scores, detection, anyReplay}
+    // with no passed/token -- render a neutral "data recorded" card instead
+    // of a pass/fail verdict (see server/index.cjs COLLECT_ONLY, 2차 확장
+    // 계획 §C). Falls through to the normal verdict UI otherwise.
+    if (result.logged) {
+        document.getElementById('resultTitle').textContent = '📥 데이터 기록됨 (채점 없음)';
+        document.getElementById('resDetection').textContent = `${result.detection.detectedFrames}/${result.detection.totalFrames}`;
+        document.getElementById('resDtwAngle').textContent = (result.scores.dtw_angle ?? 0).toFixed(3);
+        document.getElementById('resAccel').textContent = (result.scores.accel ?? 0).toFixed(3);
+        document.getElementById('resAngle').textContent = (result.scores.angle ?? 0).toFixed(3);
+        document.getElementById('resFinal').textContent = (result.scores.captcha ?? 0).toFixed(3);
+        const v = document.getElementById('verdict');
+        v.className = 'verdict logged';
+        v.textContent = result.anyReplay ? '참고: 이전과 거의 동일한 궤적으로 기록됨' : '좌표·지표가 수집 데이터셋에 저장되었습니다';
+        document.getElementById('screenResult').classList.add('active');
+        document.getElementById('screenTrial').classList.remove('active');
+        document.getElementById('redirectMsg').textContent = '잠시 후 다시 시작합니다...';
+        setTimeout(() => location.reload(), 4000);
+        return;
+    }
+
+    document.getElementById('resDetection').textContent = `${result.detection.detectedFrames}/${result.detection.totalFrames}`;
+    document.getElementById('resDtwAngle').textContent = (result.scores.dtw_angle ?? 0).toFixed(3);
+    document.getElementById('resAccel').textContent = (result.scores.accel ?? 0).toFixed(3);
+    document.getElementById('resAngle').textContent = (result.scores.angle ?? 0).toFixed(3);
+    document.getElementById('resFinal').textContent = (result.scores.captcha ?? 0).toFixed(3);
+
+    const v = document.getElementById('verdict');
+    if (result.passed) {
+        v.className = 'verdict pass';
+        v.textContent = `✅ 통과 (${result.scores.captcha.toFixed(3)} ≥ ${result.threshold})`;
+        const consumeMsg = document.getElementById('protectedActionMsg');
+        try {
+            const { body: consumed } = await api('/api/consume', { token: result.token });
+            consumeMsg.textContent = consumed.ok ? `보호 동작: ${consumed.demoProtectedAction}` : `토큰 소비 실패: ${consumed.reason}`;
+        } catch (e) { consumeMsg.textContent = '보호 동작 호출 실패'; }
+    } else {
+        v.className = 'verdict fail';
+        v.textContent = result.reason === 'replay_detected'
+            ? `❌ 차단 (재사용된 궤적으로 판단됨)`
+            : `❌ 차단 (${result.scores.captcha.toFixed(3)} < ${result.threshold})`;
+    }
+
+    document.getElementById('screenResult').classList.add('active');
+    document.getElementById('screenTrial').classList.remove('active');
+    document.getElementById('redirectMsg').textContent = '잠시 후 CAPTCHA를 다시 시작합니다...';
+    setTimeout(() => location.reload(), 4000);
+}
+
+document.getElementById('introClose').addEventListener('click', dismissIntroBanner);
+(async function bootstrap(){ await initMP(); await initCam(); })();
+</script>
+</body>
+</html>

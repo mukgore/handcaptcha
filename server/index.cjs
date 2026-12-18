@@ -43,24 +43,49 @@ const crypto = require('crypto');
 const scoring = require('./scoring.cjs');
 const { loadClips, REPO_ROOT } = require('./clips.cjs');
 const sessionsStore = require('./sessions.cjs');
+const { findBestSplice } = require('./transitions.cjs');
 
 const PORT = Number(process.argv[2] || process.env.PORT || 8773);
 const clips = loadClips();
 const clipIds = [...clips.keys()];
+
+// ===== COLLECT_ONLY mode (2차 확장 계획 §C) =====
+// When set, /api/submit never computes a pass/fail verdict or issues a
+// token -- it only stores the raw submitted trajectory + already-computed
+// metrics (for later, separate ML-based metric selection across a human +
+// multi-attack-type corpus). Replay detection still runs and is logged, but
+// does not block storage here -- collecting repeats (and knowing they ARE
+// repeats) is itself useful labeled data in this mode.
+const COLLECT_ONLY = process.env.COLLECT_ONLY === '1';
+const COLLECT_DIR = path.join(__dirname, 'data', 'collected');
+if (COLLECT_ONLY) fs.mkdirSync(COLLECT_DIR, { recursive: true });
 
 // ===== static file whitelist =====
 // Deliberately NOT whitelisted: pool_manifest.json, *_landmarks.json, or any
 // directory listing -- those are read straight off disk by clips.cjs and
 // never touch an HTTP route. This is the actual fix for the vulnerability
 // this whole server exists to close; do not add them back.
-const CLIENT_DIR = path.join(REPO_ROOT, 'experiments', 'secure_server');
+// Three client builds share this one server/API: the original (now legacy
+// alias of "crossfade"), and the two 2차 확장 전환-방식 variants (계획 §B).
+// Served at distinct path prefixes so a single server process can host all
+// three for side-by-side comparison.
+const CLIENT_DIRS = {
+    '': path.join(REPO_ROOT, 'experiments', 'secure_server'),
+    '/crossfade': path.join(REPO_ROOT, 'experiments', 'secure_server_crossfade'),
+    '/smooth': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
+};
 const STATIC_TYPES = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mp4':'video/mp4' };
 function buildStaticAllowList() {
     const allow = new Map(); // url path -> absolute file path
-    for (const name of fs.readdirSync(CLIENT_DIR)) {
-        if (/\.(html|js|css)$/.test(name)) allow.set('/' + name, path.join(CLIENT_DIR, name));
+    for (const [prefix, dir] of Object.entries(CLIENT_DIRS)) {
+        if (!fs.existsSync(dir)) continue;
+        for (const name of fs.readdirSync(dir)) {
+            if (/\.(html|js|css)$/.test(name)) allow.set(prefix + '/' + name, path.join(dir, name));
+        }
+        allow.set(prefix + '/', path.join(dir, 'index.html'));
+        if (prefix) allow.set(prefix, path.join(dir, 'index.html')); // no-trailing-slash convenience
     }
-    allow.set('/', path.join(CLIENT_DIR, 'index.html'));
+    allow.set('/', path.join(CLIENT_DIRS[''], 'index.html'));
     for (const clip of clips.values()) {
         allow.set('/video/' + clip.videoFile, path.join(REPO_ROOT, clip.videoFile));
     }
@@ -120,15 +145,37 @@ function pickTwoClipIds() {
     const b = pool.splice(Math.floor(Math.random()*pool.length), 1)[0];
     return [a, b];
 }
-function buildKeyframes(clipIdsForSession, handLabel) {
-    const keyframes = [];
-    for (const clipId of clipIdsForSession) {
+// transitionMode: 'crossfade' (today's/original behavior: the cross-clip
+// splice lands wherever findKeyframes() already put each clip's own first/
+// last keyframe, an arbitrary cut) or 'smooth' (Motion Graphs-style: search
+// a window near each clip's natural end/start for the closest-pose pair and
+// splice there instead -- see transitions.cjs). Only the ONE cross-clip
+// boundary is affected; every other keyframe is unchanged either way.
+function buildKeyframes(clipIdsForSession, handLabel, transitionMode) {
+    const perClip = clipIdsForSession.map(clipId => {
         const clip = clips.get(clipId);
         const mirror = clip.handedness !== handLabel;
-        const { frames, origIdx, fps, width, height } = clip.byMirror[mirror];
-        if (!frames.length) continue;
-        for (const fi of clip.keyframeIdxs) {
-            if (fi >= frames.length) continue;
+        const data = clip.byMirror[mirror];
+        return { clipId, clip, mirror, data, idxs: clip.keyframeIdxs.filter(fi => fi < data.frames.length) };
+    }).filter(c => c.idxs.length > 0);
+
+    if (transitionMode === 'smooth' && perClip.length === 2 && perClip[0].idxs.length >= 2 && perClip[1].idxs.length >= 2) {
+        const [a, b] = perClip;
+        const best = findBestSplice(a.data.frames, b.data.frames);
+        const aPrev = a.idxs[a.idxs.length - 2], bNext = b.idxs[1];
+        if (best && best.idxA > aPrev && best.idxB < bNext) {
+            a.idxs = [...a.idxs.slice(0, -1), best.idxA];
+            b.idxs = [best.idxB, ...b.idxs.slice(1)];
+        }
+        // else: search window didn't find a usable (monotonic) pair -- fall
+        // back to the original arbitrary-cut indices rather than produce a
+        // degenerate (zero/negative-length) segment.
+    }
+
+    const keyframes = [];
+    for (const { clipId, clip, mirror, data, idxs } of perClip) {
+        const { frames, origIdx, fps, width, height } = data;
+        for (const fi of idxs) {
             keyframes.push({
                 clipId, videoFile: clip.videoFile, mirror, frameIdx: fi,
                 time: (origIdx[fi] ?? fi) / fps, fps, width, height,
@@ -142,13 +189,23 @@ function buildKeyframes(clipIdsForSession, handLabel) {
 async function handleChallenge(req, res) {
     const body = await readJson(req);
     const handLabel = body.hand === 'left' ? 'Left' : 'Right';
+    const transitionMode = body.transitionMode === 'smooth' ? 'smooth' : 'crossfade';
     if (clipIds.length < 2) return sendJson(res, 500, { error: 'pool_too_small' });
-    const keyframes = buildKeyframes(pickTwoClipIds(), handLabel);
+    const keyframes = buildKeyframes(pickTwoClipIds(), handLabel, transitionMode);
     if (keyframes.length < 2) return sendJson(res, 500, { error: 'keyframe_build_failed' });
     const sessionId = sessionsStore.createSession(keyframes);
     const session = sessionsStore.getSession(sessionId);
     session.currentIdx = 0;
     session.consecutiveMatches = 0;
+    // `source`: free-text label the caller supplies (e.g. "human",
+    // "attack_mediapipe", "attack_circle_lookup") -- not trusted/validated,
+    // purely for labeling collected data; never used for any security
+    // decision. `stageStartedAt[0]` anchors the per-stage timing features
+    // (see §C's "temporal feature logging, no penalty formula yet" scope).
+    session.source = typeof body.source === 'string' ? body.source.slice(0, 64) : 'unknown';
+    session.transitionMode = transitionMode;
+    session.stageStartedAt = [Date.now()];
+    session.stageConfirmedAt = [];
     sendJson(res, 200, {
         sessionId,
         totalKeyframes: keyframes.length,
@@ -178,7 +235,9 @@ async function handleMatch(req, res) {
     if (session.consecutiveMatches < REQUIRED_CONSECUTIVE_MATCHES) return sendJson(res, 200, { matched: true, holding: true });
 
     session.consecutiveMatches = 0;
+    session.stageConfirmedAt[idx] = Date.now();
     session.currentIdx++;
+    session.stageStartedAt[session.currentIdx] = Date.now();
     const done = session.currentIdx >= session.keyframes.length;
     sendJson(res, 200, {
         matched: true, advanced: true, done,
@@ -203,6 +262,7 @@ async function handleSubmit(req, res) {
 
     const segments = Array.isArray(body.segments) ? body.segments : [];
     const advisory = [];
+    let anyReplay = false;
     for (const seg of segments) {
         const fromKf = session.keyframes[seg.fromKf], toKf = session.keyframes[seg.toKf];
         if (!fromKf || !toKf) return sendJson(res, 400, { error: 'bad_segment_reference' });
@@ -216,8 +276,13 @@ async function handleSubmit(req, res) {
         const replayKeyClip = fromKf.clipId, replayKeyFrom = fromKf.frameIdx,
               replayKeyTo = fromKf.clipId === toKf.clipId ? toKf.frameIdx : `x${toKf.clipId}:${toKf.frameIdx}`;
         const fp = scoring.fingerprintSegment(seg.frames);
-        if (fp && sessionsStore.isReplay(replayKeyClip, replayKeyFrom, replayKeyTo, fp)) {
-            return sendJson(res, 200, { passed: false, reason: 'replay_detected' });
+        const isReplay = !!(fp && sessionsStore.isReplay(replayKeyClip, replayKeyFrom, replayKeyTo, fp));
+        if (isReplay) {
+            anyReplay = true;
+            // COLLECT_ONLY: don't abort -- a repeat is itself a labeled data
+            // point we want (and know is a repeat). Outside COLLECT_ONLY,
+            // this is still the real security gate: reject immediately.
+            if (!COLLECT_ONLY) return sendJson(res, 200, { passed: false, reason: 'replay_detected' });
         }
 
         let baseSeg;
@@ -230,6 +295,30 @@ async function handleSubmit(req, res) {
     }
 
     const s = scoring.computeScores(segments, session.keyframes);
+
+    if (COLLECT_ONLY) {
+        const now = Date.now();
+        const stageDurationsMs = session.keyframes.map((_, i) =>
+            (session.stageConfirmedAt[i] != null && session.stageStartedAt[i] != null)
+                ? session.stageConfirmedAt[i] - session.stageStartedAt[i] : null);
+        const record = {
+            sessionId: body.sessionId, source: session.source, transitionMode: session.transitionMode, loggedAt: now,
+            totalElapsedMs: now - session.stageStartedAt[0],
+            stageDurationsMs,
+            clips: [...new Set(session.keyframes.map(k => k.clipId))],
+            scores: { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor },
+            detection: { totalFrames: s.tF, detectedFrames: s.dC, detectionRate: s.dR },
+            advisory: { segmentRamps: advisory },
+            anyReplay,
+            segments, // full raw trajectories -- this IS the dataset
+        };
+        fs.writeFileSync(path.join(COLLECT_DIR, `${body.sessionId}.json`), JSON.stringify(record, null, 2));
+        return sendJson(res, 200, {
+            logged: true,
+            scores: record.scores, detection: record.detection, anyReplay,
+        });
+    }
+
     const passed = s.captcha >= scoring.THRESHOLD && s.meetsSubmetricFloor;
     const result = {
         passed, threshold: scoring.THRESHOLD,

@@ -159,4 +159,5 @@ function segmentRampSignature(segFrames, baseSeg) {
 module.exports = {
     THRESHOLD, W2, MX, MATCH_ANGLE_THRESH, AT, LN, MIN_SUBMETRIC_A,
     isMatch, findKeyframes, computeScores, fingerprintSegment, segmentRampSignature,
+    angleErr, ppSingle, // exported for server/transitions.cjs's pose-distance splice search
 };

@@ -6,6 +6,7 @@
 'use strict';
 const { spawn } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 const { loadClips } = require('./clips.cjs');
 
 const PORT = Number(process.argv[2] || 8774);
@@ -20,10 +21,13 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 async function main() {
     const clips = loadClips(); // same data the server itself loads; used only to feed correct answers
-    const proc = spawn(process.execPath, [path.join(__dirname, 'index.cjs'), String(PORT)], { stdio: 'inherit' });
+    const collectOnly = process.env.COLLECT_ONLY === '1';
+    const proc = spawn(process.execPath, [path.join(__dirname, 'index.cjs'), String(PORT)],
+        { stdio: 'inherit', env: process.env });
     await sleep(600);
     try {
-        const { body: challenge } = await api('/api/challenge', { hand: 'right' });
+        const transitionMode = process.env.TRANSITION_MODE === 'smooth' ? 'smooth' : 'crossfade';
+        const { body: challenge } = await api('/api/challenge', { hand: 'right', source: 'smoke_test', transitionMode });
         console.log('challenge:', challenge.sessionId, 'totalKeyframes=', challenge.totalKeyframes);
         let current = challenge.current;
         let kfIdx = 0;
@@ -75,6 +79,24 @@ async function main() {
         }
         const { body: result } = await api('/api/submit', { sessionId: challenge.sessionId, segments });
         console.log('submit result:', JSON.stringify(result, null, 2));
+
+        if (collectOnly) {
+            if (!result.logged) { console.error('FAIL: COLLECT_ONLY submit did not report logged:true'); process.exitCode = 1; return; }
+            if ('passed' in result || 'token' in result) {
+                console.error('FAIL: COLLECT_ONLY response leaked a pass/fail verdict or token'); process.exitCode = 1; return;
+            }
+            const recordPath = path.join(__dirname, 'data', 'collected', `${challenge.sessionId}.json`);
+            if (!fs.existsSync(recordPath)) { console.error('FAIL: no record written at', recordPath); process.exitCode = 1; return; }
+            const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+            if (record.source !== 'smoke_test') { console.error('FAIL: record source mismatch'); process.exitCode = 1; return; }
+            if (!Array.isArray(record.stageDurationsMs) || record.stageDurationsMs.length !== challenge.totalKeyframes) {
+                console.error('FAIL: stageDurationsMs missing/wrong length'); process.exitCode = 1; return;
+            }
+            console.log('COLLECT_ONLY record written:', recordPath, '-- stageDurationsMs:', record.stageDurationsMs);
+            console.log('SMOKE TEST (COLLECT_ONLY) PASSED');
+            return;
+        }
+
         if (!result.passed) { console.error('FAIL: ground-truth replay through the real API did not pass'); process.exitCode = 1; return; }
         const { body: consumed } = await api('/api/consume', { token: result.token });
         console.log('consume:', consumed);

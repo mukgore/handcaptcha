@@ -12,13 +12,17 @@ node server/index.cjs [port]       # default 8773
 node server/smoke_test.cjs [port]  # white-box end-to-end check (spawns its own server)
 ```
 
-Serves the adapted client from `../experiments/secure_server/` at `/`, the
-pool's `.mp4` files at `/video/<file>`, and the API below. `pool_manifest.json`
-is read straight off disk (clip metadata only, not secret). Every
-`*_landmarks.json` (the actual ground truth) is read from `ANSWERS_DIR` —
-**not** this repo — and is not reachable over HTTP; don't add it back to the
-static whitelist in `index.cjs`, and don't copy landmark files back into this
-repo's tracked tree (see "Ground truth location" below for why).
+Serves three client builds off one process (2차 확장 계획 §B) — the original
+at `/`, and two 전환-방식 variants for side-by-side comparison:
+`/crossfade/` (today's/original arbitrary-cut splice) and `/smooth/`
+(Motion Graphs-style pose-matched splice, `server/transitions.cjs`) — plus
+the pool's `.mp4` files at `/video/<file>` and the API below.
+`pool_manifest.json` is read straight off disk (clip metadata only, not
+secret). Every `*_landmarks.json` (the actual ground truth) is read from
+`ANSWERS_DIR` — **not** this repo — and is not reachable over HTTP; don't add
+it back to the static whitelist in `index.cjs`, and don't copy landmark
+files back into this repo's tracked tree (see "Ground truth location" below
+for why).
 
 ### Ground truth location
 
@@ -36,9 +40,14 @@ of those two locations to have the files — see `attack-harness/common.py`'s
 
 ## API
 
-- `POST /api/challenge {hand}` → `{sessionId, totalKeyframes, current}` — picks
-  2 of the pool's clips server-side and reveals only stage 0's public
+- `POST /api/challenge {hand, transitionMode?, source?}` → `{sessionId, totalKeyframes, current}` —
+  picks 2 of the pool's clips server-side and reveals only stage 0's public
   descriptor (video file / mirror / time), never a coordinate.
+  `transitionMode`: `'crossfade'` (default) or `'smooth'` — only affects
+  where the single cross-clip splice lands (`buildKeyframes()`/
+  `transitions.cjs`). `source`: free-text label (e.g. `"human"`,
+  `"attack_mediapipe"`) for `COLLECT_ONLY` logging only — never trusted for
+  any security decision.
 - `POST /api/match {sessionId, kfIdx, lm}` → `{matched, advanced?, next?, done?}` —
   boolean-only oracle, rate-limited to one accepted query per
   `MIN_MATCH_POLL_INTERVAL_MS` (120ms) and capped at
@@ -50,7 +59,9 @@ of those two locations to have the files — see `attack-harness/common.py`'s
   passed. Refuses to score anything unless the server's own stage tracker
   shows every stage was actually matched first (`stages_not_cleared`), and
   rejects any segment whose trajectory fingerprint matches a previously
-  accepted one for that exact clip/frame-range (`replay_detected`).
+  accepted one for that exact clip/frame-range (`replay_detected`) --
+  **unless `COLLECT_ONLY=1`** (see below), where a repeat is logged (not
+  rejected) and the whole pass/fail path is skipped entirely.
 - `POST /api/consume {token}` → one-time use; stands in for whatever a real
   deployment gates behind the CAPTCHA.
 
@@ -62,6 +73,14 @@ of those two locations to have the files — see `attack-harness/common.py`'s
   tokens won't verify across instances.
 - `ANSWERS_DIR` — directory holding the 8 `*_landmarks.json` files. Default
   `server/private_answers/`. See "Ground truth location" above.
+- `COLLECT_ONLY=1` — 2차 확장 계획 §C. `/api/submit` never computes pass/fail
+  or issues a token; it just writes the full raw record (segments, computed
+  metrics, per-stage timing, `source`, `transitionMode`, replay flag) to
+  `server/data/collected/<sessionId>.json` (gitignored) and responds with
+  `{logged, scores, detection, anyReplay}`. For building a labeled human +
+  multi-attack-type corpus ahead of a later ML-based metric-selection pass
+  -- not a security mode, and the two are mutually exclusive in intent (a
+  real deployment runs with `COLLECT_ONLY` unset).
 - `PORT` — alternative to the CLI arg.
 
 ## Out of scope (do not deploy as-is)

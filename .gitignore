@@ -8,3 +8,8 @@ __pycache__/
 
 server/private_answers/
 
+# COLLECT_ONLY mode output -- raw human/attacker trajectories for later
+# offline ML-based metric selection. Not for git: can grow large and may
+# contain camera-derived coordinates from real test sessions.
+server/data/collected/
+
