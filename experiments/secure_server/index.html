@@ -561,12 +561,13 @@ function reportFailure(reason, text, reconnect = false) {
     // video-related failure happened (decode error vs. a timeout with no
     // underlying media error at all). Check this in DevTools console if
     // "문제 영상을 재생할 수 없어요" recurs.
-    console.error('[handcaptcha] reportFailure', {
+    console.error('[handcaptcha] reportFailure ' + JSON.stringify({
         reason, phase, kfIdx, totalKeyframes, videoPlaying,
-        rvError: rv.error && {code: rv.error.code, message: rv.error.message},
+        rvErrorCode: rv.error ? rv.error.code : null,
+        rvErrorMessage: rv.error ? rv.error.message : null,
         rvNetworkState: rv.networkState, rvReadyState: rv.readyState,
         rvCurrentTime: rv.currentTime, rvSrc: rv.src,
-    });
+    }));
     cancelOperation();
     clearFeedbackAttention();
     delete byId('motionStatus').dataset.status;

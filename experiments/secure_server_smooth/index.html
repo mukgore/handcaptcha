@@ -557,12 +557,13 @@ function showChallenge() {
 }
 
 function reportFailure(reason, text, reconnect = false) {
-    console.error('[handcaptcha] reportFailure', {
+    console.error('[handcaptcha] reportFailure ' + JSON.stringify({
         reason, phase, kfIdx, totalKeyframes, videoPlaying,
-        rvError: rv.error && {code: rv.error.code, message: rv.error.message},
+        rvErrorCode: rv.error ? rv.error.code : null,
+        rvErrorMessage: rv.error ? rv.error.message : null,
         rvNetworkState: rv.networkState, rvReadyState: rv.readyState,
         rvCurrentTime: rv.currentTime, rvSrc: rv.src,
-    });
+    }));
     cancelOperation();
     clearFeedbackAttention();
     delete byId('motionStatus').dataset.status;
