@@ -12,11 +12,25 @@ node server/index.cjs [port]       # default 8773
 node server/smoke_test.cjs [port]  # white-box end-to-end check (spawns its own server)
 ```
 
-Serves three client builds off one process (2차 확장 계획 §B) — the original
+Serves three client builds off one process (2차 확장 계획 §B) — the default
 at `/`, and two 전환-방식 variants for side-by-side comparison:
 `/crossfade/` (today's/original arbitrary-cut splice) and `/smooth/`
 (Motion Graphs-style pose-matched splice, `server/transitions.cjs`) — plus
-the pool's `.mp4` files at `/video/<file>` and the API below.
+the pool's `.mp4` files at `/video/<file>`, the shared onboarding image at
+`/assets/intro-illustration.png`, and the API below.
+
+All three clients' UI/UX is ported from `experiments/first-use/` (the
+richest/most-current build at the time — prod isn't; see its own
+`index.html`'s 제작 정보 timeline), not the plainer `hand_captcha_prod.html`-
+style layout this file used to have: onboarding illustration, palm-facing
+auto-detection (`handOrientation()`), two-hand closer-hand selection
+(inlined from `experiments/prod_usability_v5/selector.js`), a progress bar,
+camera reconnect/error handling, a credits dialog, and a result-JSON
+download button. What's swapped out is only the data/scoring layer -- local
+`pool_manifest.json`/`*_landmarks.json` fetch, local `findKeyframes`/
+`angleErr`/`computeScores`, and `first-use`'s own `study.js` A/B
+instrumentation are gone, replaced by this server's `/api/challenge`,
+`/api/match` polling, and `/api/submit`.
 `pool_manifest.json` is read straight off disk (clip metadata only, not
 secret). Every `*_landmarks.json` (the actual ground truth) is read from
 `ANSWERS_DIR` — **not** this repo — and is not reachable over HTTP; don't add

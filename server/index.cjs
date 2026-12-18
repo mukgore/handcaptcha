@@ -74,7 +74,7 @@ const CLIENT_DIRS = {
     '/crossfade': path.join(REPO_ROOT, 'experiments', 'secure_server_crossfade'),
     '/smooth': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
 };
-const STATIC_TYPES = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mp4':'video/mp4' };
+const STATIC_TYPES = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mp4':'video/mp4', '.png':'image/png' };
 function buildStaticAllowList() {
     const allow = new Map(); // url path -> absolute file path
     for (const [prefix, dir] of Object.entries(CLIENT_DIRS)) {
@@ -86,6 +86,10 @@ function buildStaticAllowList() {
         if (prefix) allow.set(prefix, path.join(dir, 'index.html')); // no-trailing-slash convenience
     }
     allow.set('/', path.join(CLIENT_DIRS[''], 'index.html'));
+    // Shared non-secret UI asset (onboarding illustration), too large to
+    // comfortably inline x3 into every client build -- same "public by
+    // design" status as the pool's .mp4 files, just not per-session data.
+    allow.set('/assets/intro-illustration.png', path.join(REPO_ROOT, 'experiments', 'first-use', 'intro-illustration.png'));
     for (const clip of clips.values()) {
         allow.set('/video/' + clip.videoFile, path.join(REPO_ROOT, clip.videoFile));
     }
