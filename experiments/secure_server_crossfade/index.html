@@ -340,6 +340,21 @@ async function api(path, body) {
     return { status: r.status, body: await r.json() };
 }
 
+// Warm the browser's HTTP cache for the whole pool as soon as the page
+// loads, so the cross-clip transition later in the session finds the new
+// clip's video already fetched instead of starting the network request at
+// the worst possible moment. Safe in bulk because every pool .mp4 is
+// already independently public at /video/<file> regardless of session
+// state (server/index.cjs's handlePoolVideos doc comment); this reveals
+// nothing about which two clips THIS session drew.
+(async () => {
+    try {
+        const r = await fetch('/api/pool-videos');
+        const { videoFiles } = await r.json();
+        videoFiles.forEach(file => fetch('/video/' + encodeURIComponent(file)).then(r => r.blob()).catch(() => {}));
+    } catch {}
+})();
+
 function updateProgress(step) {
     progressBar.setAttribute('aria-valuemax', totalKeyframes);
     progressBar.setAttribute('aria-valuenow', step);

@@ -346,6 +346,26 @@ async function handleSubmit(req, res) {
     sendJson(res, 200, result);
 }
 
+// ===== /api/pool-videos (prefetch hint, not part of the challenge state
+// machine) =====
+// Lists every clip's .mp4 filename so the client can warm the browser's HTTP
+// cache for the whole pool right after page load, instead of only starting
+// the network fetch for a clip the instant a transition needs it (the cause
+// of the visible mid-session delay/black-flash -- see
+// docs/security_remediation_2026-12-17.md §2.2's "후속 발견"). Safe to expose in full:
+// every file here is already independently servable at /video/<file> with no
+// session or challenge state at all (see buildStaticAllowList above), so an
+// attacker already has unauthenticated access to the entire set; this only
+// saves them (and real users) the trivial enumeration step. It does NOT
+// reveal which two clips a given session drew, their order, mirroring, or
+// any landmark/answer data -- that still only arrives through the existing
+// serial-reveal /api/match flow.
+let poolVideoFilesCache = null;
+function handlePoolVideos(req, res) {
+    if (!poolVideoFilesCache) poolVideoFilesCache = [...new Set([...clips.values()].map(c => c.videoFile))];
+    sendJson(res, 200, { videoFiles: poolVideoFilesCache });
+}
+
 async function handleConsume(req, res) {
     const body = await readJson(req);
     const r = sessionsStore.consumeToken(body.token);
@@ -362,6 +382,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'POST' && u.pathname === '/api/match') return await handleMatch(req, res);
         if (req.method === 'POST' && u.pathname === '/api/submit') return await handleSubmit(req, res);
         if (req.method === 'POST' && u.pathname === '/api/consume') return await handleConsume(req, res);
+        if (req.method === 'GET' && u.pathname === '/api/pool-videos') return handlePoolVideos(req, res);
         if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, u.pathname);
         res.writeHead(405); res.end();
     } catch (e) {
