@@ -102,7 +102,16 @@ function serveStatic(req, res, urlPath) {
     if (!file) { res.writeHead(404); res.end(); return; }
     fs.stat(file, (err, info) => {
         if (err || !info.isFile()) { res.writeHead(404); res.end(); return; }
-        const headers = { 'Content-Type': STATIC_TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' };
+        // .mp4/.png are the same public, unchanging-per-clip assets regardless
+        // of who's asking (ground truth itself is never served this way --
+        // see clips.cjs/ANSWERS_DIR) -- caching them avoids a fresh disk read
+        // + full round trip on every single seek, which was plausibly
+        // starving beginNextTransition()'s playback deadline under repeated
+        // re-seeking. Client/API routes stay no-store so iterative testing
+        // never sees a stale page.
+        const cacheable = path.extname(file) === '.mp4' || path.extname(file) === '.png';
+        const headers = { 'Content-Type': STATIC_TYPES[path.extname(file)] || 'application/octet-stream',
+            'Cache-Control': cacheable ? 'public, max-age=3600' : 'no-store' };
         const range = req.headers.range;
         if (range && path.extname(file) === '.mp4') {
             const m = /^bytes=(\d+)-(\d*)$/.exec(range);

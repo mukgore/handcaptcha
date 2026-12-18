@@ -13,3 +13,6 @@ server/private_answers/
 # contain camera-derived coordinates from real test sessions.
 server/data/collected/
 
+
+run_server.log
+

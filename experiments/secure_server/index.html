@@ -557,6 +557,16 @@ function showChallenge() {
 }
 
 function reportFailure(reason, text, reconnect = false) {
+    // Diagnostic only (not user-facing) -- reason/text alone don't say WHY a
+    // video-related failure happened (decode error vs. a timeout with no
+    // underlying media error at all). Check this in DevTools console if
+    // "문제 영상을 재생할 수 없어요" recurs.
+    console.error('[handcaptcha] reportFailure', {
+        reason, phase, kfIdx, totalKeyframes, videoPlaying,
+        rvError: rv.error && {code: rv.error.code, message: rv.error.message},
+        rvNetworkState: rv.networkState, rvReadyState: rv.readyState,
+        rvCurrentTime: rv.currentTime, rvSrc: rv.src,
+    });
     cancelOperation();
     clearFeedbackAttention();
     delete byId('motionStatus').dataset.status;
@@ -816,7 +826,7 @@ function waitForPlaybackFrame(signal) {
         };
         const abort = () => finish(signal.reason);
         const callback = rv.requestVideoFrameCallback(() => finish());
-        const timeout = setTimeout(() => finish(new Error('Playback frame timed out')), 3000);
+        const timeout = setTimeout(() => finish(new Error('Playback frame timed out')), 6000);
         signal.addEventListener('abort', abort, {once: true});
     });
 }
@@ -862,7 +872,7 @@ async function beginNextTransition(next) {
         if (signal.aborted) return;
         videoPlaying = true;
         beginRecording();
-        const deadline = recStart + (to.time - from.time) * 1000 + 3000;
+        const deadline = recStart + (to.time - from.time) * 1000 + 6000;
         const check = () => {
             if (signal.aborted) return;
             if (rv.currentTime >= to.time - .05) {
