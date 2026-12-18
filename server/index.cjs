@@ -370,5 +370,11 @@ const server = http.createServer(async (req, res) => {
     }
 });
 
-server.listen(PORT, '127.0.0.1', () => console.log(`http://127.0.0.1:${PORT}/`));
+// 0.0.0.0, not 127.0.0.1: hosted platforms (Render etc.) proxy in from
+// outside the container's loopback interface and specifically look for a
+// listener bound to all interfaces -- 127.0.0.1-only is invisible to them
+// ("No open ports detected on 0.0.0.0"). Fine for this research/demo server
+// either way locally; the difference only matters for hosted deployment.
+const HOST = process.env.HOST || '0.0.0.0';
+server.listen(PORT, HOST, () => console.log(`listening on ${HOST}:${PORT}`));
 module.exports = server;
