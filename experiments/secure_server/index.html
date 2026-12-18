@@ -708,15 +708,29 @@ function startTracking(stream) {
 }
 
 async function seekKeyframe(kf, signal) {
+    // Step-by-step timing (not user-facing) -- two blind mitigations
+    // (pausing the tracker during the switch, raising MEDIA_TIMEOUT_MS)
+    // didn't fix a 100%-reproducible stall at the one cross-clip switch a
+    // 2-clip session has, so this pinpoints which await is actually the one
+    // that never resolves, instead of guessing a third time.
+    const t0 = performance.now();
+    const log = (label) => console.log(`[handcaptcha] seekKeyframe ${label} +${(performance.now()-t0).toFixed(0)}ms videoFile=${kf.videoFile} time=${kf.time} rv:{src:${rv.src}, readyState:${rv.readyState}, networkState:${rv.networkState}, seeking:${rv.seeking}, currentTime:${rv.currentTime}, error:${rv.error ? rv.error.code : null}}`);
+    log('start');
     rv.pause();
     const src = '/video/' + kf.videoFile;
-    if (!rv.src.endsWith(src) || rv.error) {
+    const needsReload = !rv.src.endsWith(src) || rv.error;
+    log('needsReload=' + needsReload);
+    if (needsReload) {
         rv.src = src;
         rv.load();
+        log('after rv.load()');
     }
     await waitForMedia(rv, () => rv.readyState >= 1, signal);
+    log('after first waitForMedia (readyState>=1)');
     if (Math.abs(rv.currentTime - kf.time) > .001) rv.currentTime = kf.time;
+    log('after setting currentTime');
     await waitForMedia(rv, () => rv.readyState >= 2 && !rv.seeking, signal);
+    log('after second waitForMedia (readyState>=2 && !seeking) -- done');
 }
 
 async function prepareChallenge(hint = PALM_HINT) {
@@ -987,7 +1001,15 @@ rv.addEventListener('error', () => {
     if (phase === 'matching' || phase === 'recording') reportFailure('video_play_failed', VIDEO_PLAY_ERROR);
 });
 const trackingWatchdog = setInterval(() => {
-    if (isSelectingHand() && handSelector.state === 'selected' &&
+    // phase !== 'transition': the tracker is deliberately not being sent
+    // frames during a cross-clip video switch (see startTracking()'s loop),
+    // so handSelector.lastSeen is expected to go stale here -- without this
+    // exclusion the watchdog misreads that as a lost hand and force-resets
+    // the whole attempt, which was itself the actual cause of a 100%-
+    // reproducible stall right at the one cross-clip switch a 2-clip
+    // session has (found via a real failure log + an isolated repro that
+    // ruled out the video/server layer itself).
+    if (phase !== 'transition' && isSelectingHand() && handSelector.state === 'selected' &&
         performance.now() - handSelector.lastSeen > UsabilitySelection.DEFAULTS.missingMs) restartForHand();
 }, 100);
 window.addEventListener('pagehide', () => {

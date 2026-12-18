@@ -983,7 +983,13 @@ rv.addEventListener('error', () => {
     if (phase === 'matching' || phase === 'recording') reportFailure('video_play_failed', VIDEO_PLAY_ERROR);
 });
 const trackingWatchdog = setInterval(() => {
-    if (isSelectingHand() && handSelector.state === 'selected' &&
+    // phase !== 'transition': the tracker deliberately isn't sent frames
+    // during a cross-clip video switch (startTracking()'s loop), so
+    // handSelector.lastSeen is expected to go stale here -- without this
+    // exclusion the watchdog misreads that as a lost hand and force-resets
+    // the whole attempt, which was the actual cause of a 100%-reproducible
+    // stall at the one cross-clip switch a 2-clip session has.
+    if (phase !== 'transition' && isSelectingHand() && handSelector.state === 'selected' &&
         performance.now() - handSelector.lastSeen > UsabilitySelection.DEFAULTS.missingMs) restartForHand();
 }, 100);
 window.addEventListener('pagehide', () => {

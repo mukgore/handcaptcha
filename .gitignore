@@ -16,3 +16,7 @@ server/data/collected/
 
 run_server.log
 
+
+node_modules/
+package-lock.json
+
