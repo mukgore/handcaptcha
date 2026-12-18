@@ -12,6 +12,28 @@ node server/index.cjs [port]       # default 8773
 node server/smoke_test.cjs [port]  # white-box end-to-end check (spawns its own server)
 ```
 
+## Deploying (public URL)
+
+This is a Node server with in-memory state, not a static site -- GitHub
+Pages can't host it. To get a real public link (e.g. on Render's free
+tier):
+
+1. Create a GitHub fine-grained PAT scoped to **read-only, contents**
+   access on `mukgore/handcaptcha-answers` only (Settings → Developer
+   settings → Personal access tokens → Fine-grained tokens). Short expiry
+   is fine -- `server/fetch_answers.cjs` only runs once per deploy.
+2. New Web Service on Render, connect this GitHub repo, branch
+   `security/server-side-verification`.
+   - Build Command: `node server/fetch_answers.cjs`
+   - Start Command: `node server/index.cjs`
+   - Environment variables (set as secrets): `ANSWERS_REPO_TOKEN` (the PAT
+     from step 1), `CAPTCHA_TOKEN_SECRET` (any random string you generate).
+3. Deploy. Render assigns the port via its own `PORT` env var, which
+   `index.cjs` already reads.
+
+Free-tier instances spin down after inactivity -- the first request after
+a while can take ~30-60s to cold-start.
+
 Serves three client builds off one process (2차 확장 계획 §B) — the default
 at `/`, and two 전환-방식 variants for side-by-side comparison:
 `/crossfade/` (today's/original arbitrary-cut splice) and `/smooth/`
