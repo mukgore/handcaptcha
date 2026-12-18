@@ -307,7 +307,13 @@ const PALM_HINT = '손바닥을 보여주면 곧 시작해요.';
 const MASK_HINT = '검은 원 밖으로 보이는 손가락을 보고, 영상 속 손동작을 따라 해 주세요.';
 const MATCH_POLL_INTERVAL_MS = 180;
 const TRANSITION_MODE = 'smooth';
-const MEDIA_TIMEOUT_MS = 12000;
+// Bumped from 12000: a real session's failure log showed rv fully loaded
+// (readyState 4, no error) by the time the timeout fired anyway -- the
+// first cross-clip video switch is the one place video decoding and
+// MediaPipe's own WASM/WebGL hand tracking compete for the same CPU/GPU at
+// once, and on a loaded machine that can plausibly take a while. This is a
+// mitigation, not a confirmed root-cause fix.
+const MEDIA_TIMEOUT_MS = 25000;
 const HANDS_BASE = 'https://unpkg.com/@mediapipe/hands@0.4.1675469240/';
 
 let selectedHand = null;
@@ -668,7 +674,15 @@ function startTracking(stream) {
             animId = null;
             return;
         }
-        if (cv.readyState >= 2) {
+        // Skip sending frames to the (WASM+WebGL) hand tracker while a
+        // cross-clip video switch is loading -- 'pending' is set for exactly
+        // that narrow window (beginNextTransition()'s cross-clip branch).
+        // A real session's failure log showed the video fully loaded with
+        // no error by the time its load timeout fired anyway, suggesting
+        // the tracker and the video decoder were competing for the same
+        // CPU/GPU at that exact moment; freeing the tracker up here is the
+        // targeted mitigation; MEDIA_TIMEOUT_MS's bump is the fallback.
+        if (cv.readyState >= 2 && !('pending' in trial.dataset)) {
             trackingFrame = {stream, at: performance.now()};
             tracking = Promise.resolve().then(() => tracker.send({image: cv}));
             try {
