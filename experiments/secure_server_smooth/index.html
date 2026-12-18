@@ -859,7 +859,12 @@ async function beginNextTransition(next) {
     if (next) revealed[kfIdx] = next;
     const from = revealed[fromIdx], to = revealed[kfIdx];
     try {
-        if (from.clipId !== to.clipId) {
+        // publicDescriptor() (server/index.cjs) never sends a clipId field
+        // (only videoFile/mirror/time/...) -- comparing .clipId here always
+        // compared undefined===undefined, so this branch NEVER ran, even
+        // across an actual clip switch. videoFile uniquely identifies the
+        // clip just as well and needs no server/API change.
+        if (from.videoFile !== to.videoFile) {
             setMotionStatus('loading');
             trial.dataset.pending = '';
             await seekKeyframe(to, signal);
