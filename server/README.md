@@ -99,13 +99,22 @@ of those two locations to have the files — see `attack-harness/common.py`'s
   *next* stage's descriptor is only revealed once the current one is
   confirmed matched (serial reveal, see docs for the multi-step-CAPTCHA
   prior art this follows).
-- `POST /api/submit {sessionId, segments}` → score breakdown + `token` if
-  passed. Refuses to score anything unless the server's own stage tracker
-  shows every stage was actually matched first (`stages_not_cleared`), and
-  rejects any segment whose trajectory fingerprint matches a previously
+- `POST /api/submit {sessionId, segments, vitalSamples?}` → score breakdown +
+  `token` if passed. Refuses to score anything unless the server's own stage
+  tracker shows every stage was actually matched first (`stages_not_cleared`),
+  and rejects any segment whose trajectory fingerprint matches a previously
   accepted one for that exact clip/frame-range (`replay_detected`) --
   **unless `COLLECT_ONLY=1`** (see below), where a repeat is logged (not
   rejected) and the whole pass/fail path is skipped entirely.
+  `vitalSamples` (optional): `[{t, meanR, meanG, meanB, texture}]`, one per
+  tracked camera frame, sampled client-side from a small skin patch near the
+  wrist landmark across the whole session -- exploring whether the feed is a
+  genuine live camera vs. an injected/virtual-camera synthetic one (frame-
+  timing jitter, patch noise texture, rPPG pulse signature; see
+  `server/vitals.cjs`'s doc comment and `docs/security_remediation_2026-12-17.md`).
+  Surfaced at `result.advisory.vitals`; **never gates pass/fail** -- same
+  advisory-only posture as `segmentRamps`, logged to build an attacker-vs-
+  human corpus before any of it is considered for promotion to a real check.
 - `POST /api/consume {token}` → one-time use; stands in for whatever a real
   deployment gates behind the CAPTCHA.
 

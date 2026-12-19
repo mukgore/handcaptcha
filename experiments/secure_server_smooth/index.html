@@ -324,6 +324,7 @@ let sessionId = null, totalKeyframes = 0, revealed = [], kfIdx = 0;
 let hands = null, camStream = null, animId = null;
 let phase = 'intro';
 let recStart = null, segments = [], curSegFrames = [], sessionLog = [], sessionStart = null;
+let vitalSamples = [];
 let videoPlaying = false;
 let palmHold = null;
 let lastPollAt = 0, pollInFlight = false;
@@ -334,6 +335,50 @@ const refSnapshot = byId('refSnapshot');
 const refSnapshotCtx = refSnapshot.getContext('2d');
 const cv = byId('cameraVideo');
 const handSelector = new UsabilitySelection.Selector();
+
+// Advisory-only virtual-camera/video-injection signals (never gate pass/
+// fail -- see server/vitals.cjs's doc comment). Samples a small fixed patch
+// of skin near the wrist landmark (index 0: comparatively flat and
+// reliably visible regardless of finger articulation) from the RAW camera
+// buffer every tracked frame -- raw buffer coordinates, not the
+// display-mirrored ones used for userLm/sessionLog, since drawImage(cv,...)
+// always reads the underlying buffer regardless of the CSS mirror
+// transform applied for on-screen display only.
+const VITALS_PATCH_PX = 16;
+const vitalsCanvas = document.createElement('canvas');
+const vitalsCtx = vitalsCanvas.getContext('2d', {willReadFrequently: true});
+function sampleVitals(points, capturedAt) {
+    const wrist = points && points[0];
+    if (!wrist || !cv.videoWidth || !cv.videoHeight) return;
+    const w = cv.videoWidth, h = cv.videoHeight, size = VITALS_PATCH_PX;
+    const x = Math.max(0, Math.min(w - size, Math.round(wrist.x * w - size / 2)));
+    const y = Math.max(0, Math.min(h - size, Math.round(wrist.y * h - size / 2)));
+    try {
+        vitalsCanvas.width = size; vitalsCanvas.height = size;
+        vitalsCtx.drawImage(cv, x, y, size, size, 0, 0, size, size);
+        const { data } = vitalsCtx.getImageData(0, 0, size, size);
+        let sumR = 0, sumG = 0, sumB = 0;
+        const n = size * size;
+        for (let i = 0; i < data.length; i += 4) { sumR += data[i]; sumG += data[i+1]; sumB += data[i+2]; }
+        // Texture proxy: mean absolute luminance difference between
+        // horizontally adjacent pixels -- a real sensor's per-pixel noise
+        // keeps this well above 0 even over visually "flat" skin.
+        let diffSum = 0, diffN = 0;
+        for (let yy = 0; yy < size; yy++) {
+            for (let xx = 0; xx < size - 1; xx++) {
+                const i1 = (yy*size+xx)*4, i2 = (yy*size+xx+1)*4;
+                const l1 = 0.299*data[i1] + 0.587*data[i1+1] + 0.114*data[i1+2];
+                const l2 = 0.299*data[i2] + 0.587*data[i2+1] + 0.114*data[i2+2];
+                diffSum += Math.abs(l1 - l2); diffN++;
+            }
+        }
+        vitalSamples.push({
+            t: capturedAt - sessionStart,
+            meanR: sumR/n, meanG: sumG/n, meanB: sumB/n,
+            texture: diffN ? diffSum/diffN : 0,
+        });
+    } catch {} // getImageData can throw on a tainted/not-yet-ready frame -- skip that sample
+}
 
 async function api(path, body) {
     const r = await fetch(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body || {}) });
@@ -399,7 +444,7 @@ function showScr(id) {
 }
 
 async function finishAndSubmit() {
-    const { body: result } = await api('/api/submit', { sessionId, segments });
+    const { body: result } = await api('/api/submit', { sessionId, segments, vitalSamples });
     renderResult(result);
 }
 
@@ -553,6 +598,7 @@ function resetAttempt() {
     sessionLog = [];
     segments = [];
     curSegFrames = [];
+    vitalSamples = [];
     recStart = null;
     videoPlaying = false;
     kfIdx = 0;
@@ -994,6 +1040,7 @@ function onRes(result, capturedAt) {
     const lm = selection.ready ? selection.hand.points : null;
     const userLm = lm?.map(point => [displayMirrored ? 1 - point.x : point.x, point.y, point.z]) || null;
     sessionLog.push({t: capturedAt - sessionStart, phase, detected: Boolean(userLm), lm: userLm});
+    if (lm) sampleVitals(lm, capturedAt);
     if (phase === 'recording') {
         if (capturedAt < recStart) return;
         curSegFrames.push({t: capturedAt - recStart, lm: userLm});

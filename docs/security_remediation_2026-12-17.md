@@ -197,6 +197,36 @@ match를 통과해야만 응답에 포함된다(`next` 필드). 이는 정답 �
 지적하듯**, 화면에 녹화 영상을 재생하고 그걸 실제 카메라로 다시 찍어 들여보내는 "화면
 재촬영(presentation attack)"에는 이 서버 수준 방어가 통하지 않는다(§4 한계 참고).
 
+### 2.5 가상 카메라(OBS류) 영상 주입 공격 — 탐색 단계 advisory 신호 (신규, 2026-12-19)
+
+사용자가 제기한 질문(계획된 §D의 "좌표 추정 → 실루엣 렌더링 → 가상 카메라로 실시간 주입"
+공격에 대한 방어)에 대해, 기존 anti-spoofing/liveness 연구를 조사한 결과를 바탕으로 세
+가지 advisory 지표를 추가했다(`server/vitals.cjs`, `POST /api/submit`의 `vitalSamples`).
+**이 중 어느 것도 통과/차단을 가르지 않는다** — §2.3의 `segmentRampSignature`와 같은
+posture로, 공격자·사람 양쪽 분포를 모아 분리력이 있는지 확인하기 전까지는 로그만 남긴다.
+
+1. **프레임 타이밍 지터**(`frameTimingJitter`): 실제 카메라는 캡처·인코딩·전송 과정에서
+   자연스러운 지터가 생기지만, 사전 렌더링/루프 재생되는 가상 카메라 피드는 타이밍이
+   비정상적으로 일정할 수 있다. 약한 신호 — 가상 카메라 드라이버 자체가 표준 프레임
+   레이트로 전달하면 구분이 잘 안 될 수 있음을 인지하고 있다.
+2. **패치 텍스처**(`textureSummary`): 손목 랜드마크 근처 16×16px 패치를 매 추적 프레임마다
+   샘플링해 인접 픽셀 간 휘도 차(고주파 노이즈 대리 지표)를 측정. 실제 카메라 센서는 "평평한"
+   피부 위에서도 이 값이 0보다 뚜렷이 크게 나오는 반면, 좌표만으로 그려낸 실루엣 렌더링은
+   비정상적으로 매끈(텍스처 ≈ 0)하거나 다른 통계적 질감을 보일 수 있다는 가설.
+3. **rPPG**(`rppgSignature`): 같은 패치의 녹색 채널 평균값 시계열에서, 사람의 안정/활동 시
+   심박 대역(0.7~3Hz, 42~180bpm)에 전력이 집중되는지를 브루트포스 DFT로 확인. 딥페이크·
+   리플레이 탐지 분야에서 가장 생체적 근거가 탄탄한 신호로 꼽힌다(§3 Qi et al. 인용). 합성
+   렌더링은 실제 혈류에 의한 피부색 미세 변화를 재현할 생리학적 이유가 없으므로, 공격자가
+   이 신호까지 속이려면 포즈 렌더링을 넘어 사실적인 피부 생리 시뮬레이션이 필요해져 공격
+   난이도가 크게 오른다 — 단, 역시 실측 전까지는 가설이다.
+
+합성 데이터로 두 극단(사람 심박과 유사한 1.2Hz 정현파 vs. 완전히 평평한 렌더링)을 넣어
+`vitals.cjs` 자체의 수식이 의도대로 동작하는지는 확인했다(72bpm 정확히 복원,
+`peakPowerRatio`≈0.50/`pulseBandPowerRatio`≈0.99 vs. 평평한 쪽은 `peakHz: null`,
+텍스처 0). **아직 실제 사람 세션이나 실제 가상 카메라 공격으로 검증하지 않았다** — §D의
+가상 카메라 공격 구현 이후, `attack-harness`로 양쪽 분포를 모아야 이 지표들이 실제로
+분리력이 있는지 알 수 있다.
+
 ## 3. 참고 문헌 (이번 보완 작업에서 추가로 인용)
 
 - U.S. Patent No. 8,522,327. *Multi-step captcha with serial time-consuming
@@ -207,6 +237,12 @@ match를 통과해야만 응답에 포함된다(`next` 필드). 이는 정답 �
 - Rao, R. P. N., & Ballard, D. H. (1999). Predictive coding in the visual
   cortex. *Nature Neuroscience, 2*(1), 79-87. (작품설명서 참고문헌과 동일 — §2.3의
   ramp-signature 설계 근거로 재사용)
+- *Virtual camera detection: Catching video injection attacks in remote
+  biometric systems*. arXiv:2512.10653. https://arxiv.org/pdf/2512.10653
+  (§2.5 가상 카메라 영상 주입 공격의 기존 탐지 신호 분류 근거)
+- Qi, H., et al. *DeepRhythm: Exposing DeepFakes with Attentional Visual
+  Heartbeat Rhythms*. arXiv:2006.07634. https://arxiv.org/pdf/2006.07634
+  (§2.5 rPPG 기반 합성 영상 탐지 근거)
 
 작품설명서 자체의 인용(von Ahn et al., 2003; Pavlakos et al., 2024 HaMeR; Google
 MediaPipe Hand Landmarker 등)은 위 분석 전반에서 그대로 전제했다.
@@ -229,6 +265,10 @@ MediaPipe Hand Landmarker 등)은 위 분석 전반에서 그대로 전제했다
 6. **풀 크기(POOL-01)**: 여전히 8개 클립. Replay 방어는 "녹화 후 무한 재생"은 막지만,
    "사람 한 명이 8개를 매번 새로 수행"하는 공격까지 막지는 못한다 — 근본 해법은 작품설명서
    §6-나-3이 이미 제안한 풀 확장(HAGRID 데이터셋 등)이다.
+7. **§2.5의 가상 카메라 advisory 지표(프레임 타이밍/텍스처/rPPG)는 전부 미검증 가설**:
+   합성 데이터의 두 극단 사례로 수식 자체의 동작만 확인했을 뿐, 실제 사람 세션이나 실제
+   가상 카메라 공격에서 분리력이 있는지는 전혀 모른다. 통과/차단 게이트로 쓰지 않는 이유가
+   이것이다 — `MIN_SUBMETRIC_A`/`segmentRampSignature`와 같은 처지.
 
 ## 5. 실험 결과
 

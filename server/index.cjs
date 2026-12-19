@@ -44,6 +44,7 @@ const scoring = require('./scoring.cjs');
 const { loadClips, REPO_ROOT } = require('./clips.cjs');
 const sessionsStore = require('./sessions.cjs');
 const { findBestSplice } = require('./transitions.cjs');
+const { computeVitalsAdvisory } = require('./vitals.cjs');
 
 const PORT = Number(process.argv[2] || process.env.PORT || 8773);
 const clips = loadClips();
@@ -315,6 +316,7 @@ async function handleSubmit(req, res) {
     }
 
     const s = scoring.computeScores(segments, session.keyframes);
+    const vitals = computeVitalsAdvisory(body.vitalSamples);
 
     if (COLLECT_ONLY) {
         const now = Date.now();
@@ -328,7 +330,7 @@ async function handleSubmit(req, res) {
             clips: [...new Set(session.keyframes.map(k => k.clipId))],
             scores: { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor },
             detection: { totalFrames: s.tF, detectedFrames: s.dC, detectionRate: s.dR },
-            advisory: { segmentRamps: advisory },
+            advisory: { segmentRamps: advisory, vitals },
             anyReplay,
             segments, // full raw trajectories -- this IS the dataset
         };
@@ -344,10 +346,11 @@ async function handleSubmit(req, res) {
         passed, threshold: scoring.THRESHOLD,
         scores: { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor },
         detection: { totalFrames: s.tF, detectedFrames: s.dC, detectionRate: s.dR },
-        // Advisory only -- see scoring.segmentRampSignature doc comment. Not
-        // used to gate pass/fail; surfaced so the attack harness can measure
-        // whether it would usefully separate humans from a given attacker.
-        advisory: { segmentRamps: advisory },
+        // Advisory only -- see scoring.segmentRampSignature and vitals.cjs's
+        // doc comments. Not used to gate pass/fail; surfaced so the attack
+        // harness can measure whether any of it usefully separates humans
+        // from a given attacker before ever being promoted to a real check.
+        advisory: { segmentRamps: advisory, vitals },
     };
     if (passed) result.token = sessionsStore.issueToken(body.sessionId);
     sendJson(res, 200, result);
