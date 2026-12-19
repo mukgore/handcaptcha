@@ -65,14 +65,21 @@ if (COLLECT_ONLY) fs.mkdirSync(COLLECT_DIR, { recursive: true });
 // directory listing -- those are read straight off disk by clips.cjs and
 // never touch an HTTP route. This is the actual fix for the vulnerability
 // this whole server exists to close; do not add them back.
-// Three client builds share this one server/API: the original (now legacy
-// alias of "crossfade"), and the two 2차 확장 전환-방식 variants (계획 §B).
-// Served at distinct path prefixes so a single server process can host all
-// three for side-by-side comparison.
+// Unified on smooth (Motion Graphs-style pose-matched splice) as the one
+// production build, 2026-12-19: across all 8-clip pairings it never scores
+// worse than the arbitrary-cut "crossfade" build at the single cross-clip
+// junction and sometimes meaningfully better (server/transitions.cjs), at
+// zero cost to any of this server's security properties (splice-point choice
+// never touches scoring/verification/serial-reveal/replay-detection). The
+// old root-only "secure_server" build (a stale duplicate of crossfade, kept
+// only extra debug logging) is retired; '' and '/smooth' now alias the same
+// directory. '/crossfade' stays mounted, unadvertised, purely so
+// attack-harness/experiments can still run an ablation comparison against
+// the old splice behavior -- it is not meant to be a second public link.
 const CLIENT_DIRS = {
-    '': path.join(REPO_ROOT, 'experiments', 'secure_server'),
-    '/crossfade': path.join(REPO_ROOT, 'experiments', 'secure_server_crossfade'),
+    '': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
     '/smooth': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
+    '/crossfade': path.join(REPO_ROOT, 'experiments', 'secure_server_crossfade'),
 };
 const STATIC_TYPES = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mp4':'video/mp4', '.png':'image/png' };
 function buildStaticAllowList() {

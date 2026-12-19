@@ -34,14 +34,20 @@ tier):
 Free-tier instances spin down after inactivity -- the first request after
 a while can take ~30-60s to cold-start.
 
-Serves three client builds off one process (2차 확장 계획 §B) — the default
-at `/`, and two 전환-방식 variants for side-by-side comparison:
-`/crossfade/` (today's/original arbitrary-cut splice) and `/smooth/`
-(Motion Graphs-style pose-matched splice, `server/transitions.cjs`) — plus
-the pool's `.mp4` files at `/video/<file>`, the shared onboarding image at
-`/assets/intro-illustration.png`, and the API below.
+Serves the production client at `/` -- unified on the "smooth" (Motion
+Graphs-style pose-matched splice, `server/transitions.cjs`) build 2026-12-19,
+since it never scores worse than the arbitrary-cut splice at the single
+cross-clip junction and sometimes meaningfully better, at no cost to any
+security property. `/smooth/` is the same build at an explicit path (kept so
+old links don't break). `/crossfade/` is still mounted but **not a second
+public link** -- it exists only so `attack-harness/` can still run an
+ablation comparison against the old splice behavior. Also serves the pool's
+`.mp4` files at `/video/<file>`, a pool-filename-only prefetch hint at
+`/api/pool-videos` (client warms the HTTP cache for the whole pool on page
+load -- see its doc comment in `index.cjs` for why that's safe), the shared
+onboarding image at `/assets/intro-illustration.png`, and the API below.
 
-All three clients' UI/UX is ported from `experiments/first-use/` (the
+The client UI/UX is ported from `experiments/first-use/` (the
 richest/most-current build at the time — prod isn't; see its own
 `index.html`'s 제작 정보 timeline), not the plainer `hand_captcha_prod.html`-
 style layout this file used to have: onboarding illustration, palm-facing
@@ -79,9 +85,11 @@ of those two locations to have the files — see `attack-harness/common.py`'s
 - `POST /api/challenge {hand, transitionMode?, source?}` → `{sessionId, totalKeyframes, current}` —
   picks 2 of the pool's clips server-side and reveals only stage 0's public
   descriptor (video file / mirror / time), never a coordinate.
-  `transitionMode`: `'crossfade'` (default) or `'smooth'` — only affects
-  where the single cross-clip splice lands (`buildKeyframes()`/
-  `transitions.cjs`). `source`: free-text label (e.g. `"human"`,
+  `transitionMode`: `'crossfade'` or `'smooth'` (server-side fallback when
+  omitted is `'crossfade'`, for backward compatibility with callers that
+  predate the smooth build -- the production client always sends `'smooth'`
+  explicitly now). Only affects where the single cross-clip splice lands
+  (`buildKeyframes()`/`transitions.cjs`). `source`: free-text label (e.g. `"human"`,
   `"attack_mediapipe"`) for `COLLECT_ONLY` logging only — never trusted for
   any security decision.
 - `POST /api/match {sessionId, kfIdx, lm}` → `{matched, advanced?, next?, done?}` —

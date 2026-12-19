@@ -4,8 +4,10 @@
 
 - 대상: `hand_captcha_prod.html`(repo root, 보존됨 — 작품설명서·논문 실험에 쓰인 버전) 및
   `pool_manifest.json`/`custom01~08_landmarks.json`/`custom01~08.mp4`.
-- 새로 추가된 코드: `server/`(검증 백엔드), `experiments/secure_server/`(동일 UI의 서버
-  연동 클라이언트), `attack-harness/`(6종 공격 실험).
+- 새로 추가된 코드: `server/`(검증 백엔드), `experiments/secure_server_smooth/`(동일 UI의
+  서버 연동 클라이언트 — 2차 확장에서 갈라졌던 `secure_server`/`secure_server_crossfade`
+  두 빌드를 2026-12-19에 smooth 하나로 통일, `/crossfade`는 공격 실험용 ablation
+  비교군으로만 남김, server/README.md 참고), `attack-harness/`(6종 공격 실험).
 - 새 브랜치: `security/server-side-verification`. 논문·전시에 쓰인 `main` 브랜치의
   `hand_captcha_prod.html`은 수정하지 않았다 — 단, 이 브랜치 자체에서는 §1.3의 이유로
   `*_landmarks.json`을 트리에서 제거했으므로, **이 브랜치의** `hand_captcha_prod.html`
