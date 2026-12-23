@@ -45,6 +45,7 @@ const { loadClips, REPO_ROOT } = require('./clips.cjs');
 const sessionsStore = require('./sessions.cjs');
 const { findBestSplice } = require('./transitions.cjs');
 const { computeVitalsAdvisory } = require('./vitals.cjs');
+const { createAudioRoutes, AUDIO_CLIENT_DIRS } = require('./audio/routes.cjs');
 
 const PORT = Number(process.argv[2] || process.env.PORT || 8773);
 const clips = loadClips();
@@ -81,6 +82,7 @@ const CLIENT_DIRS = {
     '': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
     '/smooth': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
     '/crossfade': path.join(REPO_ROOT, 'experiments', 'secure_server_crossfade'),
+    ...AUDIO_CLIENT_DIRS,
 };
 const STATIC_TYPES = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mp4':'video/mp4', '.png':'image/png' };
 function buildStaticAllowList() {
@@ -385,6 +387,9 @@ async function handleConsume(req, res) {
     sendJson(res, 200, { ok: true, demoProtectedAction: 'granted (placeholder)' });
 }
 
+const audio = createAudioRoutes({ issueToken: sessionsStore.issueToken, readJson, sendJson,
+    collectDir: COLLECT_ONLY ? COLLECT_DIR : null });
+
 const server = http.createServer(async (req, res) => {
     try {
         const u = new URL(req.url, 'http://localhost');
@@ -393,6 +398,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'POST' && u.pathname === '/api/submit') return await handleSubmit(req, res);
         if (req.method === 'POST' && u.pathname === '/api/consume') return await handleConsume(req, res);
         if (req.method === 'GET' && u.pathname === '/api/pool-videos') return handlePoolVideos(req, res);
+        if (await audio.handle(req, res, u.pathname)) return;
         if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, u.pathname);
         res.writeHead(405); res.end();
     } catch (e) {

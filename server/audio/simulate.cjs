@@ -1,0 +1,95 @@
+// Synthetic hands, people and bots for tests. A stand-in for real recordings,
+// which do not exist yet: good for catching bugs and gross threshold errors,
+// not evidence about real human pass rates.
+'use strict';
+
+function rng(seed) { // mulberry32
+    return () => {
+        seed = (seed + 0x6D2B79F5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+const gaussian = r => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+
+// 21 points in metres. opening: 1 = straight fingers, 0 = fist.
+// bendOf lets each joint close at its own pace, as real hands do.
+function handShape(opening, { noise = 0, random = Math.random, bendOf = v => v } = {}) {
+    const points = Array(21);
+    points[0] = [0, 0, 0];
+    [[1, -.03, .025], [2, -.045, .045], [3, -.055, .065], [4, -.06, .085]].forEach(([i, x, y]) => { points[i] = [x, y, 0]; });
+    [[5, -.025], [9, 0], [13, .02], [17, .04]].forEach(([base, x], f) => {
+        let p = [x, .09 - .004 * f, 0], bend = 0;
+        points[base] = p;
+        [[.042, 80], [.026, 95], [.02, 55]].forEach(([length, full], j) => {
+            bend += (1 - bendOf(opening, f, j)) * full * Math.PI / 180;
+            p = [p[0], p[1] + length * Math.cos(bend), p[2] + length * Math.sin(bend)];
+            points[base + 1 + j] = p;
+        });
+    });
+    return points.map(p => p.map(v => v + noise * gaussian(random)));
+}
+// Palm at a [0,1]^D position inside the camera view, in features.js user frame.
+function handAt([x, y, z = .5], { noise = 0, random = Math.random } = {}) {
+    const size = 1.6 * Math.exp(.6 * (z - .5));
+    return handShape(1).map(p => [.25 + .5 * x + size * p[0] + noise * gaussian(random),
+        .1 + .4 * y + size * p[1] + noise * gaussian(random)]);
+}
+
+function calibration(mode, dims, random = Math.random) {
+    const many = make => Array.from({ length: 12 }, make);
+    if (mode === 'finger') return Object.fromEntries([['open', .97], ['fist', .03]].map(([name, v]) =>
+        [name, many(() => handShape(v, { noise: .001, random }))]));
+    const out = {};
+    [['left', 'right'], ['down', 'up'], ['far', 'near']].slice(0, dims).forEach((names, d) => names.forEach((name, side) => {
+        const p = [.5, .5, .5]; p[d] = side;
+        out[name] = many(() => handAt(p, { noise: .003, random }));
+    }));
+    return out;
+}
+
+// Follower: maps time -> intended position, given what it could have heard.
+const clamp = v => Math.max(-.1, Math.min(1.1, v));
+const inGap = (m, t) => m.gaps.find(([a, b]) => t >= a && t < b);
+const followers = {
+    // Lags, over/undershoots, drifts, and carries on through the gap at a
+    // misjudged speed (or, if attentive = 0, not at all).
+    person(m, random, { attentive = 1 } = {}) {
+        const lag = .15 + .3 * random(), gain = .8 + .35 * random(), speeds = m.gaps.map(() => 1 + .3 * gaussian(random));
+        const wobble = Array.from({ length: m.dims }, () => [6.28 * random(), .5 + random()]);
+        return t => {
+            const h = t - lag, gap = inGap(m, h);
+            let p = m.at(h);
+            if (gap) {
+                const a = m.at(gap[0] - .3), b = m.at(gap[0]), dt = (h - gap[0]) * attentive * Math.max(0, speeds[m.gaps.indexOf(gap)]);
+                p = b.map((v, d) => Math.max(0, Math.min(1, v + (v - a[d]) / .3 * dt)));
+            }
+            return p.map((v, d) => clamp(.5 + gain * (v - .5) + .06 * Math.sin(wobble[d][0] + 6.28 * wobble[d][1] * t)));
+        };
+    },
+    freeze: (m, random) => followers.person(m, random, { attentive: 0 }), // follows sound, stops in silence
+    still: m => () => Array(m.dims).fill(.5),
+    // Sweeps back and forth without listening.
+    sweep(m, random) { const f = .15 + .3 * random(), p = Array.from({ length: m.dims }, () => 6.28 * random()); return t => p.map(q => .5 + .48 * Math.sin(q + 6.28 * f * t)); },
+    // Another attempt's correct answer, replayed.
+    replay(m, random) { const other = require('./motion.cjs').createMotion(m.dims, random); return t => other.at(t); },
+    // Signal processing: reads the pitch perfectly, extends the last slope.
+    extrapolate(m) { return t => { const g = inGap(m, t); if (!g) return m.at(t); const a = m.at(g[0] - .3), b = m.at(g[0] - .13); return b.map((v, d) => clamp(v + (v - a[d]) / .17 * (t - g[0] + .13))); }; },
+};
+
+const { commitTimes } = require('./routes.cjs');
+function record(mode, m, follow, { fps = 24, random = Math.random, dropout = .03 } = {}) {
+    const commits = commitTimes(m), frames = [];
+    const pace = Array.from({ length: 12 }, () => .75 + .6 * random());
+    const bendOf = (v, f, j) => Math.max(0, Math.min(1, v)) ** pace[f * 3 + j];
+    for (let t = .02; t < commits.at(-1); t += 1 / fps) {
+        const p = follow(t);
+        const hand = random() < dropout ? null
+            : mode === 'finger' ? handShape(p[0], { noise: .002, random, bendOf }) : handAt(p, { noise: .004, random });
+        frames.push({ t, hand, part: commits.findIndex(c => t <= c) });
+    }
+    return frames;
+}
+
+module.exports = { rng, handShape, handAt, calibration, followers, record };

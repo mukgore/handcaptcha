@@ -1,0 +1,109 @@
+// Drives both pages in a real browser with a simulated person: a fake hand
+// tracker answers the spoken guidance, moves with the target and must pass;
+// a second one stops moving in the silences and must not.
+//   node server/audio/browser_check.cjs      (needs Playwright)
+'use strict';
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const { server, audio } = require('./serve.cjs');
+const sim = require('./simulate.cjs');
+
+// Runs in the page. Replaces the tracker and the voice, both of which need
+// things a test machine lacks (network and an installed Korean voice).
+function install({ shapes, mode, freeze }) {
+    window.said = [];
+    window.speechSynthesis.getVoices = () => [];
+    window.speechSynthesis.cancel = () => {};
+    window.speechSynthesis.speak = u => {
+        said.push(u.text);
+        setTimeout(() => u.onstart?.(), 5);
+        setTimeout(() => u.onend?.(), 150);
+    };
+    let cue = null, motion = null, zero = null, clock = null, misplaced = 25;
+    const realFetch = window.fetch;
+    window.fetch = async (url, options) => {
+        const name = /cue\/(\w+)\.wav/.exec(url)?.[1];
+        if (name) cue = name;
+        const response = await realFetch(url, options);
+        if (/challenge$/.test(url)) {
+            const { sessionId } = await response.clone().json();
+            if (sessionId) motion = await window.motionOf(sessionId);
+            zero = null;
+        }
+        return response;
+    };
+    const realStart = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when, ...rest) {
+        if (motion && zero === null) { zero = when; clock = this.context; }
+        return realStart.call(this, when, ...rest);
+    };
+    window.addEventListener('audiocaptcha:result', e => { window.result = e.detail; motion = null; });
+    const pose = () => {
+        if (motion && zero !== null) {
+            let t = Math.max(0, clock.currentTime - zero - .2);
+            const gap = motion.gaps.find(([a, b]) => t >= a && t < b);
+            if (freeze && gap) t = gap[0];
+            return motion.table[Math.min(motion.table.length - 1, Math.round(t * 50))];
+        }
+        // "Put it back in the middle" ends the calibration.
+        if (/가운데로 가져와|시작할게요|소리에 맞춰|움직이는 대로 손을 천천히/.test(said.at(-1))) cue = null;
+        if (mode === 'finger') return [cue === 'fist' ? 0 : 1];
+        return { left: [.05, .5], right: [.95, .5], up: [.5, .95], down: [.5, .05] }[cue] || [.5, .5];
+    };
+    window.Hands = class {
+        setOptions() {}
+        onResults(f) { this.done = f; }
+        async initialize() {}
+        async send({ image }) {
+            await new Promise(r => setTimeout(r, 30));
+            const p = pose(), aspect = image.videoHeight / image.videoWidth;
+            const opening = mode === 'finger' ? p[0] : 1;
+            const world = shapes[Math.round(Math.max(0, Math.min(1, opening)) * 100)];
+            let [x, y] = mode === 'finger' ? [.5, .25] : [.25 + .5 * p[0], .1 + .4 * p[1]];
+            if (misplaced > 0) { misplaced--; x = .2; } // first: too far to the user's left
+            const lm = world.map(q => ({ x: 1 - (x + 1.6 * q[0]), y: 1 - (y + 1.6 * q[1]) / aspect, z: q[2] }));
+            this.done({ multiHandLandmarks: [lm], multiHandedness: [],
+                multiHandWorldLandmarks: [world.map(([x, y, z]) => ({ x, y, z }))] });
+        }
+    };
+}
+
+async function main() {
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const base = `http://localhost:${server.address().port}`;
+    const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream',
+        '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
+    const shapes = Array.from({ length: 101 }, (_, i) => sim.handShape(i / 100));
+    const run = async (mode, freeze) => {
+        const context = await browser.newContext({ permissions: ['camera'] });
+        const page = await context.newPage(), errors = [];
+        page.on('pageerror', e => errors.push(e.message));
+        await page.exposeFunction('motionOf', id => {
+            const { motion } = audio.sessions.get(id);
+            return { gaps: motion.gaps, table: Array.from({ length: Math.ceil(motion.duration * 50) }, (_, i) => motion.at(i / 50)) };
+        });
+        await page.addInitScript(install, { shapes, mode, freeze });
+        await page.goto(`${base}/audio-${mode}/`);
+        await page.keyboard.press('Tab'); // no mouse: reach the button like a keyboard user
+        if (mode === 'space') await page.keyboard.press('Tab');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => window.result, null, { timeout: 60_000 }).catch(async e => {
+            console.error(mode, await page.evaluate(() => said), errors); throw e; });
+        const result = await page.evaluate(() => window.result), said = await page.evaluate(() => window.said);
+        if (process.env.SHOT && !freeze) await page.screenshot({ path: `${process.env.SHOT}/${mode}.png` });
+        await page.keyboard.press('Escape');
+        assert.ok(await page.locator(freeze ? '#begin' : '#status').isVisible());
+        await context.close();
+        assert.deepEqual(errors, []);
+        assert.ok(said.includes('손을 오른쪽으로 조금 옮겨 주세요.'), 'guided a badly placed hand');
+        console.log(mode, freeze ? 'stops in gaps:' : 'follows:', JSON.stringify({ ...result, token: result.token && '...' }));
+        return result;
+    };
+    try {
+        const [a, b, c, d] = await Promise.all([run('finger', false), run('space', false), run('finger', true), run('space', true)]);
+        assert.ok(a.passed && a.token && b.passed && b.token);
+        assert.ok(!c.passed && !d.passed);
+        console.log('BROWSER CHECK PASSED');
+    } finally { await browser.close(); server.close(); }
+}
+main().catch(e => { console.error(e); process.exit(1); });

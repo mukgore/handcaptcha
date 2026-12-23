@@ -1,0 +1,139 @@
+// node --test server/audio/test.cjs
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createMotion } = require('./motion.cjs');
+const { render, RATE } = require('./synth.cjs');
+const { calibrate, score } = require('./score.cjs');
+const { commitTimes } = require('./routes.cjs');
+const sim = require('./simulate.cjs');
+const { server, audio } = require('./serve.cjs');
+
+const VARIANTS = [['finger', 1], ['space', 2], ['space', 3]];
+const samples = (wav, channel = 0, channels = 1) =>
+    Array.from({ length: (wav.length - 44) / 2 / channels }, (_, i) => wav.readInt16LE(44 + 2 * (i * channels + channel)));
+const rms = x => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
+// Lag (in samples) at which b best matches a.
+function bestLag(a, b, max) {
+    let best = [-Infinity, 0];
+    for (let lag = -max; lag <= max; lag++) {
+        let sum = 0;
+        for (let i = 4000; i < 12000; i++) sum += a[i] * b[i + lag];
+        if (sum > best[0]) best = [sum, lag];
+    }
+    return best[1];
+}
+
+test('every gap sits inside one steady stroke that is audible beforehand', () => {
+    const random = sim.rng(1);
+    for (let i = 0; i < 600; i++) {
+        const dims = 1 + i % 3, m = createMotion(dims, random);
+        assert.equal(m.gaps.length, 2);
+        assert.ok(m.duration < 20);
+        for (const [a, b] of m.gaps) {
+            const speed = t => m.at(t + .1).map((v, d) => (v - m.at(t)[d]) / .1);
+            const before = speed(a - .5);
+            assert.ok(Math.hypot(...before) > .2, 'moving before the gap');
+            for (let t = a; t < b; t += .1) speed(t).forEach((v, d) => assert.ok(Math.abs(v - before[d]) < .02));
+        }
+    }
+});
+
+test('opening the hand is higher and louder', () => {
+    const [low, high] = [0, 1].map(v => samples(render('finger', () => [v], 0, .8)));
+    const strongest = x => { // the fundamental is the loudest harmonic
+        let best = [-1, 0];
+        for (let f = 100; f <= 1000; f += 2) {
+            let re = 0, im = 0;
+            for (let i = 4000; i < 8000; i++) { re += x[i] * Math.cos(2 * Math.PI * f * i / RATE); im += x[i] * Math.sin(2 * Math.PI * f * i / RATE); }
+            if (re * re + im * im > best[0]) best = [re * re + im * im, f];
+        }
+        return best[1];
+    };
+    assert.ok(Math.abs(strongest(low) - 196) <= 4);
+    assert.ok(Math.abs(strongest(high) - 784) <= 4);
+    assert.ok(rms(high) > 4 * rms(low));
+});
+
+test('a sound on the right reaches the right ear first and louder', () => {
+    for (const [x, sign] of [[1, 1], [0, -1]]) {
+        const wav = render('space', () => [x, .5], 0, .8);
+        const left = samples(wav, 0, 2), right = samples(wav, 1, 2);
+        const delay = -sign * bestLag(left, right, 30) / RATE * 1000;
+        assert.ok(delay > .5 && delay < .8, `interaural delay ${delay} ms`);
+        assert.ok(sign * (rms(right) - rms(left)) > 0);
+    }
+});
+
+test('calibration refuses a hand that never moves and swapped sides', () => {
+    const still = sim.calibration('finger', 1).open;
+    assert.equal(calibrate('finger', 1, { open: still, fist: still }).error, 'calibration_too_small');
+    const c = sim.calibration('space', 2);
+    assert.equal(calibrate('space', 2, { ...c, left: c.right, right: c.left }).error, 'calibration_reversed');
+    assert.equal(calibrate('space', 2, {}).error, 'calibration_missing');
+    assert.equal(calibrate('finger', 1, { open: 'x', fist: [[1]] }).error, 'calibration_missing');
+});
+
+// Simulated followers only. This guards the scoring code against regressions;
+// it does not show how real people or real attackers would do.
+for (const [mode, dims] of VARIANTS) test(`${mode} ${dims}D separates followers from non-followers`, () => {
+    const random = sim.rng(11), n = 80;
+    const rate = (who, options) => {
+        let passed = 0;
+        for (let i = 0; i < n; i++) {
+            const m = createMotion(dims, random), { reader } = calibrate(mode, dims, sim.calibration(mode, dims, random));
+            passed += score(mode, m, reader, sim.record(mode, m, sim.followers[who](m, random), { random, ...options })).passed;
+        }
+        return passed / n;
+    };
+    assert.ok(rate('person') >= .85);
+    assert.ok(rate('person', { fps: 10 }) >= .75, 'slow phone');
+    assert.equal(rate('still'), 0);
+    for (const bot of ['freeze', 'sweep', 'replay']) assert.ok(rate(bot) <= .15, bot);
+});
+
+test('the server reveals sound part by part and keeps the two CAPTCHAs apart', async t => {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const post = async (path, body) => {
+        const r = await fetch(`${base}/api/audio/${path}`, { method: 'POST', body: JSON.stringify(body) });
+        return { status: r.status, body: await r.json() };
+    };
+    for (const url of ['/audio-finger/', '/audio-space/', '/audio-common/common.js', '/api/audio/cue/open.wav'])
+        assert.equal((await fetch(base + url)).status, 200, url);
+    for (const url of ['/server/audio/motion.cjs', '/audio-common/../../server/sessions.cjs', '/api/audio/cue/constructor.wav'])
+        assert.equal((await fetch(base + url)).status, 404, url);
+    assert.equal((await post('finger/challenge', { calibration: {} })).status, 400);
+
+    const attempt = async (mode, dims, who) => {
+        const { body } = await post(`${mode}/challenge`, { dims, calibration: sim.calibration(mode, dims) });
+        const began = Date.now(), { motion } = audio.sessions.get(body.sessionId);
+        const frames = sim.record(mode, motion, sim.followers[who](motion, Math.random));
+        const commits = commitTimes(motion);
+        let { part } = body;
+        for (let k = 0; ; k++) {
+            assert.deepEqual(Object.keys(part).sort(), ['audio', 'commitAt', 'index', 'last', 'parts', 'startAt']);
+            const seconds = (Buffer.from(part.audio, 'base64').length - 44) / 2 / (mode === 'space' ? 2 : 1) / RATE;
+            const soundEnd = k < 2 ? motion.gaps[k][0] : motion.duration;
+            assert.ok(Math.abs(part.startAt + seconds - soundEnd) < .01, 'sound stops where the gap starts');
+            await new Promise(r => setTimeout(r, Math.max(0, began + commits[k] * 1000 + 20 - Date.now())));
+            const r = await post(`${mode}/next`, { sessionId: body.sessionId, index: k, frames: frames.filter(f => f.part === k) });
+            assert.equal(r.status, 200, JSON.stringify(r.body));
+            if (r.body.done) return r.body;
+            part = r.body.part;
+        }
+    };
+    const rejected = async (challengeMode, nextMode, index) => {
+        const { body } = await post(`${challengeMode}/challenge`, { calibration: sim.calibration(challengeMode, 2) });
+        return (await post(`${nextMode}/next`, { sessionId: body.sessionId, index, frames: [] })).body.error;
+    };
+    const results = await Promise.all([
+        attempt('finger', 1, 'extrapolate'), attempt('space', 2, 'extrapolate'), attempt('space', 3, 'extrapolate'), attempt('finger', 1, 'still'),
+        rejected('finger', 'finger', 0), rejected('finger', 'space', 0), rejected('space', 'space', 1),
+    ]);
+    for (const r of results.slice(0, 3)) { assert.ok(r.passed, JSON.stringify(r)); assert.ok(r.token); }
+    assert.equal(results[3].passed, false);
+    assert.equal(results[3].token, undefined);
+    assert.deepEqual(results.slice(4), ['too_early', 'no_such_session', 'wrong_part']);
+});

@@ -1,0 +1,122 @@
+// Compares a tracked hand with the target motion.
+//
+// The audible stretches tell us how THIS person follows (reaction lag plus
+// Bluetooth delay, how far they move, where they rest). Those few numbers are
+// fitted there and then frozen, and the silent gaps are judged with them.
+'use strict';
+const F = require('../../experiments/audio_common/features.js');
+
+const MAX_LAG = .9, LAG_STEP = .03;
+const GAIN = [.6, 1.6], OFFSET = .35;
+const MIN_FINGER_RANGE = 25;      // mean degrees between fist and open hand
+const MIN_REACH = [.12, .09, .15]; // image widths; the last is log palm size
+const MIN_FPS = 5;
+// Set from the simulated people and bots in test.cjs, NOT from human data.
+const LIMITS = {
+    finger: { heard: .16, gap: .24, slope: .4 },
+    space: { heard: .16, gap: .22, slope: .4 },
+};
+const AXES = [['left', 'right'], ['down', 'up'], ['far', 'near']];
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const isHand = h => Array.isArray(h) && h.length === 21 &&
+    h.every(p => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite));
+
+// poses: {open:[hand..], fist:[hand..]} or {left:[..], right:[..], ...}
+// Returns {reader} where reader.value(hand) is D numbers in roughly [0,1], or {error}.
+function calibrate(mode, dims, poses) {
+    const pick = (name, feature) => {
+        const hands = Array.isArray(poses?.[name]) ? poses[name].slice(0, 60).filter(isHand) : [];
+        if (hands.length < 3 || (mode === 'finger' && hands.some(h => h.some(p => p.length < 3)))) return null;
+        const rows = hands.map(feature);
+        return rows[0].map((_, i) => F.median(rows.map(r => r[i])));
+    };
+    if (mode === 'finger') {
+        const open = pick('open', F.jointAngles), fist = pick('fist', F.jointAngles);
+        if (!open || !fist) return { error: 'calibration_missing' };
+        const range = open.map((v, i) => v - fist[i]);
+        if (F.mean(range) < MIN_FINGER_RANGE) return { error: 'calibration_too_small' };
+        const used = range.map((r, i) => r >= 10 ? i : -1).filter(i => i >= 0);
+        const total = used.reduce((s, i) => s + range[i], 0);
+        const joints = hand => { const a = F.jointAngles(hand); return used.map(i => (a[i] - fist[i]) / range[i]); };
+        const weight = used.map(i => range[i] / total);
+        return { reader: { joints, weight, meanRange: total / used.length,
+            value: hand => [joints(hand).reduce((s, v, i) => s + v * weight[i], 0)] } };
+    }
+    const lo = [], hi = [];
+    for (let d = 0; d < dims; d++) {
+        const a = pick(AXES[d][0], F.handPosition), b = pick(AXES[d][1], F.handPosition);
+        if (!a || !b) return { error: 'calibration_missing' };
+        if (b[d] - a[d] < MIN_REACH[d]) return { error: b[d] < a[d] - MIN_REACH[d] ? 'calibration_reversed' : 'calibration_too_small' };
+        lo.push(a[d]); hi.push(b[d]);
+    }
+    return { reader: { value: hand => F.handPosition(hand).slice(0, dims).map((v, d) => (v - lo[d]) / (hi[d] - lo[d])) } };
+}
+
+const distance = (a, b) => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0) / a.length);
+
+// frames: [{t, hand|null, part}]; commits[k] = last instant accepted for part k.
+function score(mode, motion, reader, frames) {
+    const seen = frames.filter(f => f.hand).map(f => ({ ...f, u: reader.value(f.hand) }));
+    const inGap = t => motion.gaps.findIndex(([a, b]) => t >= a && t < b);
+    const fail = reason => ({ passed: false, reason });
+    if (seen.length < MIN_FPS * motion.duration || seen.length < .6 * frames.length) return fail('hand_not_tracked');
+
+    const { dims } = motion;
+    let best = null;
+    for (let lag = 0; lag <= MAX_LAG + 1e-9; lag += LAG_STEP) {
+        const pairs = [];
+        for (const f of seen) {
+            const t = f.t - lag;
+            if (t >= 0 && t <= motion.duration && inGap(t) < 0) pairs.push([f.u, motion.at(t)]);
+        }
+        if (pairs.length < 15) continue;
+        const fit = [];
+        for (let d = 0; d < dims; d++) {
+            const mu = F.mean(pairs.map(p => p[0][d])), mt = F.mean(pairs.map(p => p[1][d]));
+            let uu = 1e-9, ut = 0;
+            for (const [u, t] of pairs) { uu += (u[d] - mu) ** 2; ut += (u[d] - mu) * (t[d] - mt); }
+            const g = clamp(ut / uu, ...GAIN);
+            fit.push([g, clamp(mt - g * mu, -OFFSET, OFFSET)]);
+        }
+        const err = F.mean(pairs.map(([u, t]) => distance(u.map((v, d) => fit[d][0] * v + fit[d][1]), t)));
+        if (!best || err < best.err) best = { lag, fit, err };
+    }
+    if (!best) return fail('hand_not_tracked');
+
+    const errors = motion.gaps.map(() => []);
+    const moves = motion.gaps.map(() => []);
+    for (const f of seen) {
+        const t = f.t - best.lag, k = inGap(t);
+        // Only frames committed before the sound came back count (part === k).
+        if (k < 0 || f.part !== k) continue;
+        const target = motion.at(t);
+        const apply = (v, d) => best.fit[d][0] * v + best.fit[d][1];
+        // Fingers are judged joint by joint; position is judged as a point.
+        errors[k].push(mode === 'finger'
+            ? reader.joints(f.hand).reduce((s, v, i) => s + reader.weight[i] * Math.abs(apply(v, 0) - target[0]), 0)
+            : distance(f.u.map(apply), target));
+        moves[k].push([f.u.map(apply), target]);
+    }
+    if (errors.some(e => e.length < 3)) return fail('gap_not_tracked');
+    const gapError = F.mean(errors.map(F.mean));
+
+    // How much of the hidden movement was actually made: 1 = all of it, 0 = froze.
+    let tt = 1e-9, ut = 0;
+    for (const m of moves) for (let d = 0; d < dims; d++) {
+        const mu = F.mean(m.map(p => p[0][d])), mt = F.mean(m.map(p => p[1][d]));
+        for (const [u, t] of m) { tt += (t[d] - mt) ** 2; ut += (u[d] - mu) * (t[d] - mt); }
+    }
+    const slope = ut / tt, limit = LIMITS[mode];
+    const failed = best.err > limit.heard ? 'did_not_follow' : slope < limit.slope ? 'stopped_in_gap'
+        : gapError > limit.gap ? 'gap_too_far' : null;
+    const part = (e, max) => clamp(1 - e / (2 * max), 0, 1);
+    return {
+        passed: !failed, ...(failed && { reason: failed }),
+        score: .4 * part(best.err, limit.heard) + .6 * part(gapError, limit.gap),
+        heardError: best.err, gapError, gapMovement: slope, lagMs: Math.round(best.lag * 1000),
+        ...(mode === 'finger' && { gapJointErrorDeg: gapError * reader.meanRange }),
+    };
+}
+
+module.exports = { calibrate, score, isHand, LIMITS };

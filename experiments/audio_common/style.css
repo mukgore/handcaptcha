@@ -1,0 +1,17 @@
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#f8f9fb;--surface:#fff;--primary:#1d4ed8;--text:#1e293b;--muted:#475569;--border:#cbd5e1}
+body{font-family:'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',sans-serif;background:var(--bg);color:var(--text);min-height:100dvh;line-height:1.6;word-break:keep-all}
+main{width:min(560px,100%);margin:0 auto;padding:clamp(20px,5vh,48px) 20px;display:flex;flex-direction:column;gap:18px}
+h1{font-size:1.6rem;line-height:1.35}
+p,label{font-size:1.0625rem}
+.note{color:var(--muted);font-size:.9375rem}
+button{width:100%;min-height:72px;border:0;border-radius:14px;background:var(--primary);color:#fff;font:inherit;font-size:1.25rem;font-weight:700;cursor:pointer}
+button.stop{background:#334155}
+:focus-visible{outline:4px solid #f59e0b;outline-offset:3px}
+label{display:flex;align-items:center;gap:12px;min-height:44px}
+input[type=checkbox]{width:24px;height:24px}
+#status{min-height:5em;padding:18px 20px;background:var(--surface);border:1px solid var(--border);border-radius:14px;font-size:1.3rem;font-weight:600}
+video{width:100%;aspect-ratio:4/3;object-fit:cover;background:#0f172a;border-radius:14px}
+video.mirrored{transform:scaleX(-1)}
+[hidden]{display:none!important}
+.setup{display:contents}

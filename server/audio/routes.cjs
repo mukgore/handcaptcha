@@ -1,0 +1,121 @@
+// HTTP routes for the two audio CAPTCHAs. They are separate products with
+// separate pages and endpoints (/api/audio/finger/*, /api/audio/space/*); a
+// session made by one is not accepted by the other.
+//
+// An attempt is cut into parts at the silent gaps:
+//
+//   part 0: sound ----gap----|commit|  part 1: sound ----gap----|commit|  part 2: sound
+//
+// The sound after a gap is only sent once the client has handed in the frames
+// recorded during that gap. So nobody can listen to what comes next and
+// interpolate backwards, and committed frames cannot be rewritten.
+'use strict';
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { createMotion } = require('./motion.cjs');
+const { render, cue } = require('./synth.cjs');
+const { calibrate, score, isHand } = require('./score.cjs');
+
+const EARLY_COMMIT = .45; // the rest of the gap is time to fetch the next part
+const END_MARGIN = .7;    // keep recording after the last sound: people lag
+const SLACK_MS = 4000;    // network + start delay allowed in total
+const TTL_MS = 2 * 60 * 1000, MAX_SESSIONS = 500, MAX_FRAMES = 1500;
+
+// The instant, per part, up to which frames must be handed in to continue.
+const commitTimes = motion => [...motion.gaps.map(([, end]) => end - EARLY_COMMIT), motion.duration + END_MARGIN];
+
+function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null }) {
+    const sessions = new Map();
+    const sweep = () => { for (const [id, s] of sessions) if (s.expires < Date.now()) sessions.delete(id); };
+    setInterval(sweep, 30_000).unref();
+
+    function issuePart(s) {
+        const { motion, part: k } = s, { gaps } = motion, last = k === gaps.length;
+        const start = k ? gaps[k - 1][1] : 0, end = last ? motion.duration : gaps[k][0];
+        const commitAt = commitTimes(motion)[k];
+        s.startedAt ??= Date.now();
+        s.commitAt = commitAt;
+        return { index: k, parts: gaps.length + 1, last, startAt: start, commitAt,
+            audio: render(s.mode, motion.at, start, end).toString('base64') };
+    }
+
+    async function challenge(req, res, mode) {
+        const body = await readJson(req);
+        const dims = mode === 'finger' ? 1 : body.dims === 3 ? 3 : 2;
+        const { reader, error } = calibrate(mode, dims, body.calibration);
+        if (error) return sendJson(res, 400, { error });
+        sweep();
+        if (sessions.size >= MAX_SESSIONS) return sendJson(res, 503, { error: 'busy' });
+        const sessionId = crypto.randomBytes(16).toString('hex');
+        const s = { mode, reader, motion: createMotion(dims), part: 0, committed: 0, frames: [],
+            source: typeof body.source === 'string' ? body.source.slice(0, 64) : 'unknown',
+            expires: Date.now() + TTL_MS };
+        sessions.set(sessionId, s);
+        sendJson(res, 200, { sessionId, part: issuePart(s) });
+    }
+
+    async function next(req, res, mode) {
+        const body = await readJson(req);
+        const s = sessions.get(body.sessionId);
+        if (!s || s.mode !== mode || s.expires < Date.now()) return sendJson(res, 404, { error: 'no_such_session' });
+        const reject = error => { sessions.delete(body.sessionId); return sendJson(res, 409, { error }); };
+        if (body.index !== s.part) return reject('wrong_part');
+        // Holds the attempt to real time in both directions.
+        const elapsed = Date.now() - s.startedAt;
+        if (elapsed < s.commitAt * 1000 - 100) return reject('too_early');
+        if (elapsed > s.commitAt * 1000 + SLACK_MS) return reject('too_late');
+
+        let at = s.committed;
+        for (const f of (Array.isArray(body.frames) ? body.frames : []).slice(0, MAX_FRAMES)) {
+            if (!f || !Number.isFinite(f.t) || f.t <= at || f.t > s.commitAt + .05) continue;
+            at = f.t;
+            const ok = isHand(f.hand) && (s.mode === 'space' || f.hand.every(p => p.length >= 3));
+            s.frames.push({ t: f.t, hand: ok ? f.hand : null, part: s.part });
+        }
+        s.committed = s.commitAt;
+        s.part++;
+        if (s.part <= s.motion.gaps.length) return sendJson(res, 200, { part: issuePart(s) });
+
+        sessions.delete(body.sessionId);
+        const result = score(s.mode, s.motion, s.reader, s.frames);
+        if (collectDir) { // same contract as /api/submit: log, never decide
+            const target = [];
+            for (let t = 0; t <= s.motion.duration; t += .05) target.push(s.motion.at(t));
+            fs.writeFileSync(path.join(collectDir, `audio-${body.sessionId}.json`), JSON.stringify({
+                source: s.source, mode: s.mode, dims: s.motion.dims, loggedAt: Date.now(), result,
+                gaps: s.motion.gaps, targetStepSec: .05, target, frames: s.frames }));
+            const { passed, reason, ...scores } = result;
+            return sendJson(res, 200, { done: true, logged: true, scores });
+        }
+        const token = result.passed ? { token: issueToken(body.sessionId) } : {};
+        sendJson(res, 200, { done: true, ...result, ...token });
+    }
+
+    // Returns true when the request was one of ours.
+    async function handle(req, res, pathname) {
+        if (!pathname.startsWith('/api/audio/')) return false;
+        const cueName = /^\/api\/audio\/cue\/(\w+)\.wav$/.exec(pathname)?.[1];
+        const wav = req.method === 'GET' && cueName && cue(cueName);
+        if (wav) {
+            res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'public, max-age=3600' });
+            res.end(wav);
+            return true;
+        }
+        const [, mode, action] = /^\/api\/audio\/(finger|space)\/(challenge|next)$/.exec(pathname) || [];
+        if (mode && req.method === 'POST') await (action === 'next' ? next : challenge)(req, res, mode);
+        else sendJson(res, 404, { error: 'not_found' });
+        return true;
+    }
+    return { handle, sessions }; // sessions: for tests only
+}
+
+// Pages and their files, as URL prefix -> directory.
+const CLIENTS = path.join(__dirname, '..', '..', 'experiments');
+const AUDIO_CLIENT_DIRS = {
+    '/audio-finger': path.join(CLIENTS, 'audio_finger'),
+    '/audio-space': path.join(CLIENTS, 'audio_space'),
+    '/audio-common': path.join(CLIENTS, 'audio_common'),
+};
+
+module.exports = { createAudioRoutes, commitTimes, AUDIO_CLIENT_DIRS };

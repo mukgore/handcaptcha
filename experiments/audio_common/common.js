@@ -1,0 +1,397 @@
+/* Shared by the two audio CAPTCHA pages: speech, camera, spoken hand-placement
+   guidance and the listen-and-move trial. Each page supplies its own
+   calibration and wording through AudioCaptcha.start(). */
+const AudioCaptcha = (() => {
+'use strict';
+const F = window.HandFeatures;
+const HANDS_BASE = 'https://unpkg.com/@mediapipe/hands@0.4.1675469240/';
+const MAX_ATTEMPTS = 3;
+const LOST_MS = 1300;
+const byId = id => document.getElementById(id);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+class Stopped extends Error {}
+class Told extends Error {}      // message is ready to be spoken to the user
+class HandLost extends Error {}
+
+let ctx, stream, tracker, page;
+let run = 0;                     // bumped to cancel everything in flight
+let latest = null;               // newest tracked hand, or null
+let lastSeen = null;             // newest hand that was not null
+let onFrame = null;
+const alive = id => { if (id !== run) throw new Stopped(); };
+
+// ----- speech -----
+// Speaks by itself, so it works without a screen reader. If the browser has no
+// working voice, the same text goes to a live region for the screen reader.
+let canSpeak = 'speechSynthesis' in window, speaking = 0;
+async function say(text) {
+    const id = run;
+    byId('status').textContent = text;
+    speaking++;
+    try {
+        if (!canSpeak || !await utter(text)) {
+            alive(id);
+            canSpeak = false;
+            byId('live').textContent = text;
+            await sleep(600 + text.length * 130);
+        }
+    } finally { speaking--; }
+    alive(id);
+}
+function utter(text) {
+    return new Promise(resolve => {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ko-KR';
+        const voice = speechSynthesis.getVoices().find(v => v.lang.replace('_', '-').startsWith('ko'));
+        if (voice) u.voice = voice;
+        let started = false;
+        const noStart = setTimeout(() => { if (!started) { speechSynthesis.cancel(); resolve(false); } }, 2500);
+        const noEnd = setTimeout(() => resolve(true), 4000 + text.length * 300);
+        const end = ok => { clearTimeout(noStart); clearTimeout(noEnd); resolve(ok); };
+        u.onstart = () => { started = true; };
+        u.onend = () => end(true);
+        // Being cut short by our own cancel() does not mean the voice is broken.
+        u.onerror = e => end(started || ['canceled', 'interrupted'].includes(e.error));
+        speechSynthesis.cancel();
+        speechSynthesis.speak(u);
+        AudioCaptcha._utterance = u; // Chrome drops events of collected utterances
+    });
+}
+
+// ----- sound -----
+function beep(freqs) {
+    freqs.forEach((f, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * .13;
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.2, t + .02); g.gain.linearRampToValueAtTime(0, t + .12);
+        o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + .13);
+    });
+}
+const chime = () => beep([660, 990]);
+const cues = new Map();
+async function playCue(name) {
+    if (!cues.has(name)) {
+        const response = await fetch(`/api/audio/cue/${name}.wav`);
+        if (!response.ok) throw new Error('cue ' + response.status);
+        cues.set(name, await ctx.decodeAudioData(await response.arrayBuffer()));
+    }
+    play(cues.get(name), ctx.currentTime);
+}
+let sources = new Set();
+function play(buffer, when) {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    // If the network was slow, join in at the right place instead of shifting time.
+    const late = Math.max(0, ctx.currentTime + .01 - when);
+    if (late < buffer.duration) {
+        source.start(Math.max(when, 0), late);
+        sources.add(source);
+        source.onended = () => sources.delete(source);
+    }
+}
+function silence() { sources.forEach(s => { try { s.stop(); } catch {} }); sources.clear(); }
+
+// ----- camera and hand tracking -----
+async function openCamera() {
+    const video = byId('camera');
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
+    } catch (error) {
+        throw new Told(error.name === 'NotAllowedError'
+            ? '카메라가 허용되지 않았어요. 브라우저 설정에서 카메라를 허용한 뒤 다시 시작해 주세요.'
+            : '카메라를 찾을 수 없어요. 카메라 연결을 확인한 뒤 다시 시작해 주세요.');
+    }
+    video.srcObject = stream;
+    await video.play();
+    video.classList.toggle('mirrored', userFacing());
+}
+const userFacing = () => stream?.getVideoTracks()[0]?.getSettings().facingMode !== 'environment';
+
+async function loadTracker() {
+    if (tracker) return;
+    try {
+        if (!window.Hands) await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = HANDS_BASE + 'hands.js';
+            script.crossOrigin = 'anonymous';
+            script.onload = resolve; script.onerror = reject;
+            document.head.append(script);
+        });
+        const t = new Hands({ locateFile: file => HANDS_BASE + file });
+        t.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: .4, minTrackingConfidence: .4 });
+        t.onResults(onResults);
+        await t.initialize();
+        tracker = t;
+    } catch (error) {
+        console.error(error);
+        throw new Told('손 인식 프로그램을 불러오지 못했어요. 인터넷 연결을 확인한 뒤 다시 시작해 주세요.');
+    }
+}
+
+let capturedAt = null;
+const round = v => Math.round(v * 1e4) / 1e4;
+function onResults(result) {
+    if (!capturedAt) return;
+    const image = result.multiHandLandmarks?.[0], world = result.multiHandWorldLandmarks?.[0];
+    const video = byId('camera');
+    latest = null;
+    if (image && world) {
+        const points = F.toUserFrame(image, video.videoHeight / video.videoWidth, userFacing()).map(p => p.map(round));
+        const angles = world.map(p => [p.x, p.y, p.z].map(round));
+        latest = { at: capturedAt.wall, points, position: F.handPosition(points),
+            bend: F.mean(F.jointAngles(angles)), side: palmSide(image, result.multiHandedness?.[0]),
+            hand: page.mode === 'finger' ? angles : points };
+        lastSeen = latest;
+    }
+    onFrame?.(latest, capturedAt);
+}
+async function track(id) {
+    const video = byId('camera');
+    while (id === run) {
+        if (video.readyState >= 2) {
+            capturedAt = { wall: performance.now(), audio: ctx.currentTime };
+            try { await tracker.send({ image: video }); }
+            catch (error) { console.error(error); tracker = null; fatal?.(new Told('손 인식이 멈췄어요. 다시 시작해 주세요.')); return; }
+        }
+        await new Promise(requestAnimationFrame);
+    }
+}
+let fatal = null;
+
+// Same rule as handOrientation() in the video version.
+function palmSide(lm, handedness) {
+    const right = { Left: true, Right: false }[handedness?.label];
+    if (right === undefined || !(handedness.score > .7)) return null;
+    const aspect = byId('camera').videoHeight / byId('camera').videoWidth;
+    const v = i => [lm[i].x - lm[0].x, (lm[i].y - lm[0].y) * aspect, lm[i].z - lm[0].z];
+    const [ax, ay, az] = v(5), [bx, by, bz] = v(17);
+    const n = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
+    const facing = (right ? -n[2] : n[2]) / Math.hypot(...n);
+    return facing >= .65 ? 'palm' : facing <= -.65 ? 'back' : null;
+}
+
+function tooDark() {
+    const canvas = tooDark.canvas ??= Object.assign(document.createElement('canvas'), { width: 16, height: 12 });
+    const c = canvas.getContext('2d', { willReadFrequently: true });
+    c.drawImage(byId('camera'), 0, 0, 16, 12);
+    const d = c.getImageData(0, 0, 16, 12).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += .3 * d[i] + .59 * d[i + 1] + .11 * d[i + 2];
+    return sum / (d.length / 4) < 28;
+}
+
+// ----- spoken hand placement -----
+// One instruction at a time, most important first. Directions are the user's
+// own left and right. Returns null when the hand is well placed.
+function placementHint() {
+    const aspect = byId('camera').videoHeight / byId('camera').videoWidth;
+    if (!latest) {
+        if (tooDark()) return '화면이 너무 어두워요. 불을 켜거나, 카메라를 가린 것이 없는지 확인해 주세요.';
+        if (lastSeen && performance.now() - lastSeen.at < 8000) {
+            const [x, y] = lastSeen.position;
+            if (x < .22) return '손이 왼쪽으로 벗어났어요. 오른쪽으로 옮겨 주세요.';
+            if (x > .78) return '손이 오른쪽으로 벗어났어요. 왼쪽으로 옮겨 주세요.';
+            if (y < .22 * aspect) return '손이 아래로 벗어났어요. 위로 올려 주세요.';
+            if (y > .78 * aspect) return '손이 위로 벗어났어요. 아래로 내려 주세요.';
+        }
+        return '손이 보이지 않아요. 카메라에서 팔뚝 하나만큼 떨어져, 얼굴 앞에 손을 펴서 들어 주세요.';
+    }
+    const [x, y, near] = latest.position, size = Math.exp(near), [min, max] = page.palmSize;
+    if (size > max) return '손이 너무 가까워요. 카메라에서 조금 멀리 떼 주세요.';
+    if (size < min) return '손이 너무 멀어요. 카메라 쪽으로 조금 다가와 주세요.';
+    if (x < .36) return '손을 오른쪽으로 조금 옮겨 주세요.';
+    if (x > .64) return '손을 왼쪽으로 조금 옮겨 주세요.';
+    if (y < .3 * aspect) return '손을 위로 조금 올려 주세요.';
+    if (y > .66 * aspect) return '손을 아래로 조금 내려 주세요.';
+    if (page.needPalm && latest.side === 'back') return '손등이 보여요. 손바닥이 카메라를 향하게 돌려 주세요.';
+    return null;
+}
+async function placeHand() {
+    const id = run;
+    let good = 0, hint = null, since = 0, spoken = null, spokenAt = 0;
+    for (;;) {
+        await sleep(60); alive(id);
+        const now = performance.now(), next = placementHint();
+        if (next !== hint) { hint = next; since = now; }
+        if (!hint) {
+            good ||= now;
+            if (now - good > 700) { window.speechSynthesis?.cancel(); chime(); await sleep(350); alive(id); return; }
+            continue;
+        }
+        good = 0;
+        // Wait for the reading to settle, then speak; repeat if nothing changes.
+        if (!speaking && now - since > 450 && (hint !== spoken || now - spokenAt > 3500)) {
+            spoken = hint;
+            say(hint).catch(() => {}).finally(() => { spokenAt = performance.now(); });
+        }
+    }
+}
+
+// Waits until accept(hand) has held while the hand is still, and returns the
+// raw hands from that moment. Null on timeout.
+async function holdStill(accept, timeout = 7000) {
+    const id = run, began = performance.now();
+    let recent = [];
+    try {
+        return await new Promise((resolve, reject) => {
+            const timer = setInterval(() => {
+                if (id !== run) reject(new Stopped());
+                else if (performance.now() - began > timeout) resolve(null);
+            }, 50);
+            onFrame = h => {
+                if (!h || !accept(h)) { recent = []; return; }
+                recent.push(h);
+                recent = recent.filter(r => h.at - r.at < 700);
+                const spread = f => { const v = recent.map(f); return Math.max(...v) - Math.min(...v); };
+                if (recent.length >= 4 && h.at - recent[0].at > 450 && spread(r => r.bend) < 14 &&
+                    spread(r => r.position[0]) < .04 && spread(r => r.position[1]) < .04) resolve(recent);
+            };
+            holdStill.clear = () => clearInterval(timer);
+        });
+    } finally { onFrame = null; holdStill.clear?.(); }
+}
+
+// ----- the trial -----
+async function post(action, body) {
+    const response = await fetch(`/api/audio/${page.mode}/${action}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { ok: response.ok, body: await response.json() };
+}
+const decode = base64 => ctx.decodeAudioData(Uint8Array.from(atob(base64), c => c.charCodeAt(0)).buffer);
+
+async function trial(calibration) {
+    const id = run;
+    const { ok, body } = await post('challenge', { calibration, source: 'human', ...page.options?.() });
+    alive(id);
+    if (!ok) return { passed: false, reason: body.error };
+    let { part } = body, frames = [], buffer = await decode(part.audio);
+    alive(id);
+    const zero = ctx.currentTime + .15;
+    let missingSince = null, lost = false;
+    onFrame = (h, at) => {
+        const t = at.audio - zero;
+        if (t <= 0) return;
+        frames.push({ t: round(t), hand: h?.hand ?? null });
+        if (h) missingSince = null;
+        else { missingSince ??= at.wall; if (at.wall - missingSince > LOST_MS) lost = true; }
+    };
+    try {
+        for (;;) {
+            play(buffer, zero + part.startAt);
+            while (ctx.currentTime - zero < part.commitAt) {
+                await sleep(15); alive(id);
+                if (lost) throw new HandLost();
+            }
+            const sent = frames;
+            frames = [];
+            const reply = await post('next', { sessionId: body.sessionId, index: part.index, frames: sent });
+            alive(id);
+            if (!reply.ok) return { passed: false, reason: reply.body.error };
+            if (reply.body.done) return reply.body;
+            part = reply.body.part;
+            buffer = await decode(part.audio);
+            alive(id);
+        }
+    } finally { onFrame = null; silence(); }
+}
+
+const WHY = {
+    hand_not_tracked: '손이 잘 보이지 않았어요.',
+    gap_not_tracked: '소리가 끊긴 동안 손이 잘 보이지 않았어요.',
+    did_not_follow: '손의 움직임이 소리와 달랐어요.',
+    stopped_in_gap: '소리가 끊긴 동안 손이 멈췄어요. 소리가 끊겨도 같은 빠르기로 계속 움직여 주세요.',
+    gap_too_far: '소리가 끊긴 동안의 움직임이 예상과 달랐어요.',
+    too_late: '인터넷 연결이 느려서 시간이 지났어요.',
+};
+
+async function session() {
+    const id = run;
+    ctx ??= new AudioContext();
+    ctx.resume();
+    // The first utterance must come straight from the click, or iOS stays silent.
+    await say('카메라를 켤게요. 허용할지 물으면 허용을 눌러 주세요.');
+    await openCamera(); alive(id);
+    const loading = loadTracker();
+    loading.catch(() => {});
+    await say(page.welcome);
+    await loading; alive(id);
+    const failed = new Promise((_, reject) => { fatal = reject; });
+    track(id);
+    await Promise.race([failed, attempts(id)]);
+}
+
+async function attempts(id) {
+    let calibration = null, explained = false;
+    for (let attempt = 1, lost = 0; attempt <= MAX_ATTEMPTS;) {
+        await placeHand();
+        if (!calibration) {
+            calibration = await page.calibrate({ say, playCue, holdStill, chime, center: lastSeen.position });
+            alive(id);
+            await placeHand();
+        }
+        if (!explained) await say(page.explain);
+        explained = true;
+        await say('시작할게요.');
+        let result;
+        try { result = await trial(calibration); }
+        catch (error) {
+            if (!(error instanceof HandLost)) throw error;
+            if (++lost > 3) throw new Told('손이 자꾸 화면에서 벗어나요. 카메라 위치를 바꾼 뒤 다시 시작해 주세요.');
+            await say('손이 화면에서 벗어났어요. 위치를 다시 맞출게요.');
+            continue;
+        }
+        alive(id);
+        window.dispatchEvent(new CustomEvent('audiocaptcha:result', { detail: result }));
+        if (result.logged) { chime(); return say('기록했어요. 참여해 주셔서 고맙습니다.'); }
+        if (result.passed) { chime(); return say('확인됐어요. 인증을 마쳤습니다.'); }
+        if (/^calibration/.test(result.reason)) calibration = null;
+        const why = WHY[result.reason] || '이번에는 확인하지 못했어요.';
+        if (attempt++ < MAX_ATTEMPTS) await say(why + ' 새로운 소리로 다시 해 볼게요.');
+        else throw new Told(why + ' 다시 하려면 시작 버튼을 눌러 주세요.');
+    }
+}
+
+function finish() {
+    run++;
+    onFrame = null; fatal = null; latest = lastSeen = null;
+    silence();
+    stream?.getTracks().forEach(t => t.stop());
+    stream = null;
+    byId('camera').hidden = true;
+    byId('stop').hidden = true;
+    byId('setup').hidden = false;
+    byId('begin').focus();
+}
+
+function start(definition) {
+    page = definition;
+    byId('begin').addEventListener('click', async () => {
+        const id = ++run;
+        byId('setup').hidden = true;
+        byId('camera').hidden = false;
+        byId('stop').hidden = false;
+        byId('stop').focus();
+        try { await session(); if (id === run) finish(); }
+        catch (error) {
+            if (id !== run) return; // stopped by the user
+            if (!(error instanceof Told)) console.error(error);
+            finish();
+            await say(error instanceof Told ? error.message : '문제가 생겨 멈췄어요. 다시 시작해 주세요.').catch(() => {});
+        }
+    });
+    const stop = () => {
+        if (byId('stop').hidden) return;
+        finish();
+        if ('speechSynthesis' in window) speechSynthesis.cancel();
+        say('멈췄어요.').catch(() => {});
+    };
+    byId('stop').addEventListener('click', stop);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') stop(); });
+    window.addEventListener('pagehide', () => { if (!byId('stop').hidden) finish(); window.speechSynthesis?.cancel(); });
+}
+
+return { start, Told };
+})();

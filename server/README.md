@@ -80,6 +80,12 @@ at it, or copy its files into `server/private_answers/` for local dev
 of those two locations to have the files — see `attack-harness/common.py`'s
 `ANSWERS_DIR`).
 
+## Audio CAPTCHAs
+
+Two separate audio-only CAPTCHAs are mounted at `/audio-finger/` and
+`/audio-space/`, with their own API under `/api/audio/{finger,space}/`. They
+need no clips or private answers. See `audio/README.md`.
+
 ## API
 
 - `POST /api/challenge {hand, transitionMode?, source?}` → `{sessionId, totalKeyframes, current}` —
