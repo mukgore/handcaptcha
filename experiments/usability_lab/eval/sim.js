@@ -52,7 +52,7 @@
   }
   let first = null;
   window.Hands = class {
-    setOptions() {} onResults(f) { this.f = f; } async initialize() { ev('model_ready'); }
+    setOptions() {} onResults(f) { this.f = f; } async initialize() { if (P.modelMs) await new Promise(r => setTimeout(r, P.modelMs)); ev('model_ready'); }
     async send() {
       await new Promise(r => setTimeout(r, 34));
       const now = performance.now(); first ??= now;
@@ -62,7 +62,13 @@
       if (lm && P.backMs && !back && !S.turned) { S.turned = 1; ev('turned_palm'); }
       // Raw (unmirrored) right hand: the clips show the mirror view, so flip x. A back-of-hand is the other flip.
       const pts = lm?.map(p => ({ x: !!back !== !!P.left ? p[0] : 1 - p[0], y: p[1], z: 0 }));
-      this.f({ multiHandLandmarks: pts ? [pts] : [], multiHandedness: pts ? [{ label: P.left ? 'Right' : 'Left', score: .98 }] : [] });
+      const hands = pts ? [pts] : [], labels = pts ? [{ label: P.left ? 'Right' : 'Left', score: .98 }] : [];
+      if (pts && P.second) { // a smaller hand of someone else, at the other side
+        const q = CLIPS['custom01.mp4'].frames[0];
+        hands.unshift(q.map(p => ({ x: .1 + (1 - p[0]) * .3, y: .6 + p[1] * .3, z: 0 }))); labels.unshift({ label: 'Left', score: .98 });
+      }
+      window.__own = pts;
+      this.f({ multiHandLandmarks: hands, multiHandedness: labels });
     }
   };
 

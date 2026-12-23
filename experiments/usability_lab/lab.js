@@ -9,10 +9,11 @@
 //   replay : replays a missed segment by itself, offers a different motion
 //   sense  : sound + vibration cues and larger type
 //   fit    : tells the user to come closer / move back / re-centre (own hand box only)
+//   track  : frames the hand being followed on the user's own preview
 //   pace   : slower clip on request, and automatically when a segment is replayed
 (() => {
 'use strict';
-const PRESETS = { core: '', a: 'signal', b: 'focus', c: 'replay', d: 'sense', f: 'fit', g: 'pace', e: 'signal,focus,replay,sense,fit,pace' };
+const PRESETS = { core: '', a: 'signal', b: 'focus', c: 'replay', d: 'sense', f: 'fit', g: 'pace', h: 'track', e: 'signal,focus,replay,sense,fit,pace', e2: 'signal,focus,replay,sense,fit,pace,track' };
 const ask = new URLSearchParams(location.search).get('ui') || 'e';
 const flags = new Set((PRESETS[ask] ?? ask).split(',').filter(Boolean));
 const on = f => flags.has(f);
@@ -124,6 +125,32 @@ waitForGuide = (ms, signal) => {
     return baseWait(ms, signal);
 };
 
+// ---------- waiting for the hand model or the server: say so ----------
+const basePrepare = prepareChallenge;
+prepareChallenge = async hint => {
+    const run = basePrepare(hint);
+    const { signal } = operation;
+    if (hands) return run;
+    byId('trialTitle').textContent = '손 인식을 준비하고 있어요';
+    prepareHint.textContent = '처음에는 조금 걸려요. 잠시만 기다려 주세요.';
+    byId('trialStatus').textContent = '';
+    const late = setTimeout(() => {
+        if (!signal.aborted && !preparationReady) prepareHint.textContent = '평소보다 오래 걸리고 있어요. 조금만 더 기다려 주세요.';
+    }, 6000);
+    try { return await run; } finally { clearTimeout(late); }
+};
+const baseApi = api;
+api = async (path, body) => {
+    if (path !== '/api/challenge') return baseApi(path, body);
+    const { signal } = operation;
+    const late = setTimeout(() => {
+        if (!signal.aborted && phase === 'starting') prepareHint.textContent = '문제를 받아오고 있어요. 잠시만 기다려 주세요.';
+    }, 1500);
+    try { return await baseApi(path, body); } finally { clearTimeout(late); }
+};
+// Load the hand model while the first screen is being read.
+if (!navigator.connection?.saveData) addEventListener('load', () => setTimeout(() => Promise.resolve(initTracking()).catch(() => {}), 300));
+
 // ---------- progress = poses really finished ----------
 showTarget = index => {
     const kf = revealed[index];
@@ -151,7 +178,8 @@ async function leadIn(next, same) {
         const lead = led ? LEAD_MS : LEAD_FIRST_MS;
         led = true;
         trial.style.setProperty('--lead', lead + 'ms');
-        await baseWait(lead, signal);
+        // Rewind to the start frame during the warning instead of after it.
+        await Promise.all([baseWait(lead, signal), seekKeyframe(revealed[kfIdx], signal).catch(() => {})]);
         if (signal.aborted) return;
     }
     return baseBegin(next);
@@ -332,6 +360,24 @@ if (on('fit')) {
         // A short delay keeps the sentence from flickering between two states.
         if (next && at - fitSince > (next === 'absent' ? 2500 : 500)) { if (line.textContent !== FIT[next]) line.textContent = FIT[next]; }
         else if (!next && Object.values(FIT).includes(line.textContent)) line.textContent = '';
+    };
+}
+// ---------- track ----------
+if (on('track')) {
+    const area = document.querySelector('.camera-area'), mark = el('div', { className: 'lab-track' });
+    mark.setAttribute('aria-hidden', 'true');
+    area.append(mark);
+    const inner = onRes;
+    onRes = (result, at) => {
+        inner(result, at);
+        const hand = handSelector.previous, fresh = hand && (handSelector.state !== 'selected' || at - handSelector.lastSeen < 200);
+        mark.classList.toggle('on', !!fresh && isSelectingHand());
+        mark.classList.toggle('locked', handSelector.state === 'selected');
+        if (!fresh || !cv.videoWidth) return;
+        // The preview is letterboxed (object-fit: contain) and may be mirrored.
+        const k = Math.min(area.clientWidth / cv.videoWidth, area.clientHeight / cv.videoHeight), w = cv.videoWidth * k, h = cv.videoHeight * k, b = hand.box, pad = 10;
+        const x = cv.style.transform.includes('-1') ? 1 - b.x - b.width : b.x;
+        Object.assign(mark.style, { left: (area.clientWidth - w) / 2 + x * w - pad + 'px', top: (area.clientHeight - h) / 2 + b.y * h - pad + 'px', width: b.width * w + pad * 2 + 'px', height: b.height * h + pad * 2 + 'px' });
     };
 }
 // ---------- sense ----------

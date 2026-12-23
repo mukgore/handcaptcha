@@ -13,7 +13,7 @@ const { loadClips } = require('../../../server/clips.cjs');
 const arg = n => { const i = process.argv.indexOf('--' + n); return i < 0 ? null : process.argv[i + 1]; };
 const OUT = path.resolve(arg('out') || path.join(__dirname, 'results'));
 const SHOTS = process.argv.includes('--shots');
-const VARIANTS = (arg('only') || 'base,core,a,b,c,d,f,g,e').split(',');
+const VARIANTS = (arg('only') || 'base,core,a,b,c,d,f,g,h,e,e2').split(',');
 const SCEN = arg('scen')?.split(',');
 const READ_CPS = 8;        // assumed Korean reading speed, characters per second
 const HELP_LIMIT = 45000;  // no way forward for this long = dead end
@@ -27,6 +27,7 @@ const SCENARIOS = {
     missed: { lag: 250, missFirstMotion: true }, stuck: { lag: 250, wrongFrom: 1 },
     lostShort: { lag: 250, loseOnMotion: 2, loseMs: 1000 }, lostLong: { lag: 250, loseOnMotion: 2, loseMs: 2600 },
     back: { lag: 250, backMs: 3000 }, expired: { lag: 250, fault: 'expired' }, submitDrop: { lag: 250, fault: 'submit' },
+    slowModel: { lag: 250, modelMs: 7000 }, slowServer: { lag: 250, fault: 'slowServer' }, second: { lag: 250, second: true }, rotate: { lag: 250, rotate: true, view: 'phone' },
     stall: { lag: 250, fault: 'stall' }, denied: { lag: 250, fault: 'denied' }, far: { lag: 250, far: true }, tremor: { lag: 700, tau: 450 }, still: { lag: 250, still: true },
 };
 const port = 20000;
@@ -77,7 +78,7 @@ async function startServer(tries = 5) {
 
 async function session(browser, variant, name, viewport, during) {
     const p = SCENARIOS[name], { server, myPort } = await startServer();
-    const [width, height] = VIEW[viewport];
+    const [width, height] = VIEW[p.view || viewport];
     const context = await browser.newContext({ viewport: { width, height }, permissions: ['camera'], hasTouch: width < 500 });
     const page = await context.newPage(), errors = [];
     let result = null, matches = 0, dropped = 0;
@@ -96,6 +97,7 @@ async function session(browser, variant, name, viewport, during) {
         if (++matches !== 6) return r.continue();
         const reply = await r.fetch(); await sleep(9000); await r.fulfill({ response: reply }).catch(() => {});
     });
+    if (p.fault === 'slowServer') await page.route('**/api/challenge', async r => { await sleep(7000); await r.continue().catch(() => {}); });
     if (p.fault === 'submit') await page.route('**/api/submit', r => dropped++ ? r.continue() : r.abort());
     await page.addInitScript(`window.__persona=${JSON.stringify(p)};window.__clips=${JSON.stringify(clips)};`);
     await page.addInitScript(sim);
@@ -105,11 +107,23 @@ async function session(browser, variant, name, viewport, during) {
         await page.goto(`http://127.0.0.1:${myPort}${urlOf(variant)}`);
         await page.evaluate(() => document.fonts.ready);
         if (during) await during(page, extra, 'intro');
-        await page.locator('#cameraButton').click();
+        // Keyboard only: the button must be reachable and work with Enter.
+        for (let i = 0; i < 8 && !await page.evaluate(() => document.activeElement?.id === 'cameraButton'); i++) await page.keyboard.press('Tab');
+        extra.tabbed = await page.evaluate(() => document.activeElement?.id === 'cameraButton');
+        if (extra.tabbed) await page.keyboard.press('Enter'); else await page.locator('#cameraButton').click();
         if (p.fault === 'denied') await sleep(800);
         else {
             if (during) await during(page, extra, 'trial');
             if (during && viewport !== 'desktop' && viewport !== 'phone') return { extra, errors };
+            if (p.rotate || p.second) {
+                await page.waitForFunction(() => { const v = document.getElementById('refVideo'); return document.getElementById('screenTrial').dataset.stage === 'perform' && !v.paused && v.currentTime > .3; }, {}, { timeout: 25000 });
+                if (p.rotate) { await page.setViewportSize({ width: 844, height: 390 }); await sleep(400); extra.rotated = await page.evaluate(auditPage); }
+                else extra.mark = await page.evaluate(() => { // is the user's own hand pointed out on the preview?
+                    const m = document.querySelector('.lab-track'), v = document.getElementById('cameraVideo'); if (!m || !m.offsetWidth || getComputedStyle(m).opacity < .3 || !window.__own) return null;
+                    const a = v.getBoundingClientRect(), k = Math.min(a.width / v.videoWidth, a.height / v.videoHeight), flip = getComputedStyle(v).transform.startsWith('matrix(-1');
+                    const c = window.__own.reduce((s, p) => [s[0] + p.x / 21, s[1] + p.y / 21], [0, 0]), x = a.x + a.width / 2 + ((flip ? 1 - c[0] : c[0]) - .5) * v.videoWidth * k, y = a.y + a.height / 2 + (c[1] - .5) * v.videoHeight * k, b = m.getBoundingClientRect();
+                    return x > b.left && x < b.right && y > b.top && y < b.bottom; });
+            }
             const limit = Date.now() + (name === 'far' ? 40000 : ['stuck', 'expired', 'submitDrop'].includes(name) ? 45000 : 60000);
             while (Date.now() < limit) {
                 if (await page.evaluate(() => document.getElementById('screenResult').classList.contains('active'))) break;
@@ -117,6 +131,7 @@ async function session(browser, variant, name, viewport, during) {
                 await sleep(150);
             }
             await sleep(250);
+            extra.focus = await page.evaluate(() => document.activeElement?.tagName);
             if (during) await during(page, extra, 'end');
         }
         const rec = await page.evaluate(() => window.__rec);
@@ -163,6 +178,9 @@ function measure(r) {
     }
     if (r.name === 'denied') m.message = samples.at(-1).texts.filter(t => t.live).map(t => t.s);
     if (r.name === 'still') m.sawMatched = samples.filter(s => /(맞았어요|좋아요)/.test(text(s))).length;
+    m.extra = r.extra;
+    if (r.name === 'slowModel') m.waitNotice = after(samples.find(s => s.active === 'screenTrial')?.t ?? 0, s => /(준비하고 있|오래 걸|기다려)/.test(text(s)) && !/손바닥을 보여주면 곧/.test(text(s)));
+    if (r.name === 'slowServer') m.waitNotice = after(at('hand_shown'), s => /(기다려|느려|오래 걸)/.test(text(s)));
     m.beeps = r.rec.beeps;
     m.resultText = samples.filter(s => s.active === 'screenResult').at(-1)?.texts.map(t => t.s);
     return m;

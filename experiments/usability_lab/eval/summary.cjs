@@ -3,10 +3,10 @@ const fs = require('fs'), path = require('path');
 // Every row is a yes/no question with the measured value beside it. No weighted total:
 // weights would be invented numbers.
 module.exports = out => {
-    const variants = ['base', 'core', 'a', 'b', 'c', 'd', 'f', 'g', 'e'].filter(v => fs.existsSync(path.join(out, v + '.json')));
+    const variants = ['base', 'core', 'a', 'b', 'c', 'd', 'f', 'g', 'h', 'e', 'e2'].filter(v => fs.existsSync(path.join(out, v + '.json')));
     const rep = { runs: {}, layout: {} };
     for (const v of variants) { const r = JSON.parse(fs.readFileSync(path.join(out, v + '.json'), 'utf8')); Object.assign(rep.runs, r.runs); Object.assign(rep.layout, r.layout); rep.seed = r.seed; rep.readingSpeed = r.readingSpeed; }
-    const R = (v, n) => rep.runs[`${v}/${n}`] || {}, L = v => Object.entries(rep.layout).filter(([k]) => k.startsWith(v + '/')).flatMap(([k, o]) => Object.entries(o).map(([s, a]) => ({ at: k.split('/')[1] + '/' + s, ...a })));
+    const R = (v, n) => rep.runs[`${v}/${n}`] || {}, L = v => Object.entries(rep.layout).filter(([k]) => k.startsWith(v + '/')).flatMap(([k, o]) => Object.entries(o).filter(([, a]) => a && typeof a === 'object').map(([s, a]) => ({ at: k.split('/')[1] + '/' + s, ...a })));
     const s = ms => ms === null || ms === undefined ? '없음' : (ms / 1000).toFixed(1) + '초';
     const rows = [
         ['정상 수행을 끝까지 마침', v => [R(v, 'normal').finished && R(v, 'slow').finished, `정상 ${R(v, 'normal').seconds}초 / 느림 ${R(v, 'slow').seconds}초`]],
@@ -20,6 +20,12 @@ module.exports = out => {
         ['막혔을 때 10초 안에 벗어날 방법 제시', v => { const x = R(v, 'stuck').helpAfter; return [x !== null && x !== undefined && x <= 12000, s(x)]; }],
         ['세션이 끊겨도 완료', v => [!!R(v, 'expired').finished, R(v, 'expired').deadEnd ? '갇힘' : `${R(v, 'expired').seconds}초`]],
         ['응답 하나가 9초 늦어도 5초 안에 회복', v => { const a = R(v, 'stall'), n = R(v, 'normal'); return [!!a.finished && a.seconds - n.seconds <= 5, a.finished ? `+${(a.seconds - n.seconds).toFixed(1)}초` : '못 끝냄']; }],
+        ['손 인식 준비가 길면 기다리라고 안내', v => { const x = R(v, 'slowModel').waitNotice; return [x !== null && x !== undefined && x <= 4000, s(x)]; }],
+        ['문제 받기가 늦으면 5초 안에 안내', v => { const x = R(v, 'slowServer').waitNotice; return [x !== null && x !== undefined && x <= 5000, s(x)]; }],
+        ['다른 사람 손이 있어도 완료', v => [!!R(v, 'second').passed, R(v, 'second').passed ? '완료' : '못 끝냄']],
+        ['어느 손을 따라가는지 화면에 표시', v => [R(v, 'second').extra?.mark === true, R(v, 'second').extra?.mark ? '표시됨' : '표시 없음']],
+        ['도중에 휴대폰을 돌려도 완료', v => { const r = R(v, 'rotate'), q = r.extra?.rotated?.view; return [!!r.finished && q && Math.min(q.target, q.camera, q.guidance) >= .98, r.finished ? `보이는 비율 ${Math.min(q.target, q.camera, q.guidance)}` : '못 끝냄']; }],
+        ['키보드만으로 시작하고 결과에서 이어감', v => { const x = R(v, 'normal').extra; return [x?.tabbed && x?.focus === 'BUTTON', `${x?.focus === 'BUTTON' ? '가능' : '초점 잃음'}`]; }],
         ['결과 전송이 끊겨도 완료', v => [!!R(v, 'submitDrop').finished, R(v, 'submitDrop').finished ? '복구' : '갇힘']],
         ['손이 멀면 알려줘서 시작함', v => [!!R(v, 'far').finished, R(v, 'far').finished ? '시작함' : '안내 없이 대기']],
         ['반응이 많이 느려도 통과', v => [!!R(v, 'tremor').passed, `점수 ${R(v, 'tremor').score}`]],

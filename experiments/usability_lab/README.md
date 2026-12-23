@@ -20,7 +20,9 @@ node server/index.cjs 8773
 | `?ui=d` | 소리, 진동, 큰 글씨 |
 | `?ui=f` | 손 거리 안내: 멀다, 가깝다, 가장자리다 |
 | `?ui=g` | 속도 조절: 천천히 보기, 다시 보여 줄 때 자동 감속 |
-| `?ui=e` | 통합 |
+| `?ui=h` | 내 손 표시: 따라가고 있는 손에 테두리 |
+| `?ui=e` | 통합 (A~G) |
+| `?ui=e2` | 통합 + 내 손 표시 |
 
 `?ui=signal,replay`처럼 원하는 기능만 조합할 수 있다. 배포 화면을 고친 뒤에는 `node experiments/usability_lab/build.cjs`로 `run.html`을 다시 만든다.
 
