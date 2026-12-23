@@ -43,7 +43,8 @@ const server = http.createServer(async (req, res) => {
 
 if (require.main === module) {
     const port = Number(process.argv[2] || process.env.PORT || 8775);
-    server.listen(port, '127.0.0.1', () => console.log(
+    // Hosts such as Render set PORT and connect from outside, so listen everywhere there.
+    server.listen(port, process.env.PORT ? '0.0.0.0' : '127.0.0.1', () => console.log(
         `손가락: http://localhost:${port}/audio-finger/\n이어폰: http://localhost:${port}/audio-space/`));
 }
 module.exports = { server, audio };
