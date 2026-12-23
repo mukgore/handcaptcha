@@ -1,0 +1,92 @@
+/* Loaded after the deployed styles. Scoped to [data-lab]. */
+html[data-lab]{--text-secondary:#475569}
+[data-lab] body{word-break:keep-all}
+[data-lab] :is(button,summary,a):focus-visible{outline:3px solid #1d4ed8;outline-offset:3px}
+[data-lab] .header-icon{width:44px;height:44px}
+[data-lab] .btn{min-height:44px}
+[data-lab] :is(#motionTitle,#prepareHint){font-size:1.125rem;font-weight:700;color:var(--text);line-height:1.4}
+[data-lab] :is(#motionDetail,#trialStatus,#cameraStatus){font-size:.9375rem;color:var(--text-secondary)}
+[data-lab] #motionDetail:empty{display:none}
+[data-lab] .intro-illustration{width:auto;max-width:min(100%,520px);max-height:46dvh}
+[data-lab] .intro-privacy{align-self:center;font-size:.875rem}
+[data-lab] .trial-status[data-status="missing"]{color:#9a3412}
+[data-lab] .trial-status[data-status="missing"]::before{background:#c2410c;box-shadow:0 0 0 3px #ffedd5}
+[data-lab] .trial-status[data-status="ready"]::before{background:#b45309;box-shadow:0 0 0 3px #fef3c7}
+[data-lab] .trial-content{grid-template-columns:1fr 1fr}
+[data-lab] .panel-badge{color:#334155;font-size:.875rem}
+.lab-help{display:flex;flex-wrap:wrap;gap:8px}
+.lab-help .btn{padding:8px 16px;color:#1e293b}
+.lab-details{margin-top:20px;border-top:1px solid var(--border);padding-top:8px}
+.lab-details summary{min-height:44px;align-content:center;cursor:pointer;color:#334155;font-size:.9375rem}
+/* the pose check starts at once, so the example must not still cover the problem */
+[data-lab] #screenTrial[data-stage="perform"] #palmExample{transition-duration:120ms}
+[data-lab] .verdict{margin-top:0;font-size:1.0625rem;line-height:1.5}
+[data-lab] .result-card h2{font-size:1.5rem}
+.lab-mute{margin-left:auto;min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:8px;background:#fff;color:#334155;font:inherit;font-size:.875rem;cursor:pointer}
+
+/* signal: same meaning in word, icon and colour */
+[data-lab~="signal"] #screenTrial[data-stage="perform"]{--edge:#64748b}
+[data-lab~="signal"] #screenTrial[data-stage="perform"][data-mode="ready"]{--edge:#d97706}
+[data-lab~="signal"] #screenTrial[data-stage="perform"][data-mode="playing"]{--edge:#2563eb}
+[data-lab~="signal"] #screenTrial[data-stage="perform"]:is([data-mode="matched"],[data-mode="complete"]){--edge:#16a34a}
+[data-lab~="signal"] #screenTrial[data-stage="perform"][data-mode="missing"]{--edge:#ea580c}
+[data-lab~="signal"] #screenTrial[data-stage="perform"] :is(.ref-area,.camera-area)::after{content:"";position:absolute;inset:0;border:6px solid var(--edge);z-index:3;pointer-events:none}
+.lab-badge{position:absolute;top:14px;left:14px;z-index:4;min-width:44px;padding:5px 12px;border-radius:8px;background:var(--edge);color:#fff;font-weight:700;font-size:1.0625rem;text-align:center}
+#screenTrial[data-stage="prepare"] .lab-badge{display:none}
+[data-mode="hold"] .lab-badge::before{content:"■ 멈춤"}
+[data-mode="playing"] .lab-badge::before{content:"▶ 움직임"}
+[data-mode="matched"] .lab-badge::before{content:"✓ 맞음"}
+[data-mode="complete"] .lab-badge::before{content:"✓ 끝"}
+[data-mode="missing"] .lab-badge::before{content:"! 손 없음"}
+[data-mode="loading"] .lab-badge::before{content:"… 준비"}
+[data-mode="ready"] .lab-badge{background:#92400e}
+[data-mode="ready"] .lab-badge::before{content:"● 준비"}
+[data-mode="ready"] .lab-badge::after{content:"";position:absolute;left:0;bottom:0;height:5px;width:100%;border-radius:0 0 8px 8px;background:#fde68a;transform-origin:left;animation:lab-drain var(--lead,900ms) linear both}
+@keyframes lab-drain{to{transform:scaleX(0)}}
+
+/* focus: one line of guidance attached to both videos */
+[data-lab~="focus"] #screenTrial[data-stage="perform"] .lab-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[data-lab~="focus"] #screenTrial[data-stage="perform"] .trial-actions{display:none}
+[data-lab~="focus"] .trial-content{gap:0;border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow);background:var(--surface)}
+[data-lab~="focus"] .trial-content>*{border-radius:0;box-shadow:none}
+[data-lab~="focus"] .trial-feedback{display:contents}
+/* the row spans both videos; the sentence sits over the target video */
+[data-lab~="focus"] #motionStatus{grid-column:1/-1;padding:12px 50% 0 0}
+[data-lab~="focus"] .trial-panel{order:1}
+[data-lab~="focus"] .kf-progress{order:2;grid-column:1/-1;border-radius:0}
+[data-lab~="focus"] .lab-help{order:3;grid-column:1/-1;padding:12px}
+[data-lab~="focus"] #screenTrial[data-stage="prepare"] :is(.kf-progress,.trial-status,.lab-help){display:none}
+[data-lab~="focus"] #motionTitle{font-size:clamp(1.125rem,3.4vw,1.5rem)}
+[data-lab~="focus"] #motionDetail{font-size:1rem}
+[data-lab~="focus"] .trial-status{justify-content:center;text-align:center;min-height:3.9em}
+[data-lab~="focus"] .trial-status::before{display:none}
+[data-lab~="focus"] .lab-help{justify-content:center}
+
+[data-lab] .redirect-msg{font-size:.875rem}
+.lab-slow{display:flex;align-items:center;gap:10px;min-height:44px;font-size:1rem;cursor:pointer}
+.lab-slow input{width:22px;height:22px;accent-color:var(--primary)}
+@media(min-width:769px) and (min-height:700px){[data-lab~="focus"] :is(.ref-area,.camera-area){height:clamp(180px,56dvh,500px)}}
+
+/* sense */
+[data-lab~="sense"] #motionTitle{font-size:1.375rem}
+[data-lab~="sense"] :is(#motionDetail,#prepareHint,.panel-title){font-size:1.0625rem}
+
+@media(max-width:768px){
+[data-lab] .trial-content{grid-template-columns:minmax(0,1fr)}
+[data-lab] :is(.ref-area,.camera-area){height:clamp(130px,27dvh,270px)}
+[data-lab] .panel-header{padding:6px 12px}
+[data-lab] #trialTitle{min-height:0}
+[data-lab~="focus"] .trial-panel{order:0}
+[data-lab~="focus"] .trial-content>.trial-panel:last-child{order:2}
+[data-lab~="focus"] #motionStatus{order:1;padding:8px 12px 0}
+[data-lab~="focus"] :is(.kf-progress,.lab-help){order:3}
+}
+@media(max-height:520px) and (min-width:600px){
+[data-lab] .header{padding:4px 16px}
+[data-lab] .trial-content{grid-template-columns:1fr 1fr}
+[data-lab] :is(.ref-area,.camera-area){height:max(120px,44dvh)}
+[data-lab] .trial-container{padding:6px 12px;gap:4px}
+[data-lab] .panel-header{padding:4px 12px}
+[data-lab] .trial-feedback{padding:6px 12px;gap:6px}
+[data-lab~="focus"] .trial-status{min-height:0}
+}

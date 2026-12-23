@@ -81,6 +81,8 @@ const CLIENT_DIRS = {
     '': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
     '/smooth': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
     '/crossfade': path.join(REPO_ROOT, 'experiments', 'secure_server_crossfade'),
+    // UI-only usability variants over the smooth build (same API, same scoring).
+    '/lab': path.join(REPO_ROOT, 'experiments', 'usability_lab'),
 };
 const STATIC_TYPES = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mp4':'video/mp4', '.png':'image/png' };
 function buildStaticAllowList() {
