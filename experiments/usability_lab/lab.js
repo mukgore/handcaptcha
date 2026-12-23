@@ -20,7 +20,7 @@ const root = document.documentElement;
 root.dataset.lab = ['core', ...flags].join(' ');
 window.__lab = { flags: [...flags] };
 
-const LEAD_FIRST_MS = 900, LEAD_MS = 500, SLOW = .6, HELP_MS = 8000, REPLAY_MS = 6000, MAX_REPLAYS = 2, MISSING_GRACE_MS = 250, NET_FAILS = 6;
+const LEAD_FIRST_MS = 900, LEAD_MS = 600, SLOW = .6, HELP_MS = 8000, REPLAY_MS = 6000, MAX_REPLAYS = 2, MISSING_GRACE_MS = 250, NET_FAILS = 6;
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 
 document.querySelector('.header-badge').hidden = true;
@@ -37,7 +37,7 @@ const W = {
     loading: ['다음 동작을 준비하고 있어요', ''],
     complete: ['다 했어요. 결과를 확인하고 있어요', ''],
     help: ['손목 각도까지 영상과 맞춰 보세요', '손을 조금 뒤로 빼면 더 잘 보여요.'],
-    again: ['괜찮아요, 다시 보여 드릴게요', ''],
+    again: ['괜찮아요, 다시 보여 드릴게요', '곧 움직여요.'],
 };
 let shown = null, shownKey = '', waitKind = 'first', helpAt = 0, helped = false;
 const speak = { ready: 'tick', playing: 'go', matched: 'ok', missing: 'lost', complete: 'done' };
