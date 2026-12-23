@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { createMotion } = require('./motion.cjs');
 const { render, cue } = require('./synth.cjs');
-const { calibrate, score, isHand } = require('./score.cjs');
+const { calibrate, score, report, isHand } = require('./score.cjs');
 
 const EARLY_COMMIT = .45; // the rest of the gap is time to fetch the next part
 const END_MARGIN = .7;    // keep recording after the last sound: people lag
@@ -25,7 +25,7 @@ const TTL_MS = 2 * 60 * 1000, MAX_SESSIONS = 500, MAX_FRAMES = 1500;
 // The instant, per part, up to which frames must be handed in to continue.
 const commitTimes = motion => [...motion.gaps.map(([, end]) => end - EARLY_COMMIT), motion.duration + END_MARGIN];
 
-function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null }) {
+function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, exportReport = false }) {
     const sessions = new Map();
     const sweep = () => { for (const [id, s] of sessions) if (s.expires < Date.now()) sessions.delete(id); };
     setInterval(sweep, 30_000).unref();
@@ -79,6 +79,9 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null }
 
         sessions.delete(body.sessionId);
         const result = score(s.mode, s.motion, s.reader, s.frames);
+        // The motion is never used again, so revealing it cannot help pass a later
+        // attempt. It is still labelled data for training a bot: demo/study only.
+        const extra = exportReport ? { report: report(s.mode, s.motion, s.reader, s.frames, result) } : {};
         if (collectDir) { // same contract as /api/submit: log, never decide
             const target = [];
             for (let t = 0; t <= s.motion.duration; t += .05) target.push(s.motion.at(t));
@@ -86,10 +89,10 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null }
                 source: s.source, mode: s.mode, dims: s.motion.dims, loggedAt: Date.now(), result,
                 gaps: s.motion.gaps, targetStepSec: .05, target, frames: s.frames }));
             const { passed, reason, ...scores } = result;
-            return sendJson(res, 200, { done: true, logged: true, scores });
+            return sendJson(res, 200, { done: true, logged: true, scores, ...extra });
         }
         const token = result.passed ? { token: issueToken(body.sessionId) } : {};
-        sendJson(res, 200, { done: true, ...result, ...token });
+        sendJson(res, 200, { done: true, ...result, ...token, ...extra });
     }
 
     // Returns true when the request was one of ours.

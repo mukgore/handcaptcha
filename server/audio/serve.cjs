@@ -25,7 +25,7 @@ const sendJson = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(body));
 };
-const audio = createAudioRoutes({ issueToken, readJson, sendJson });
+const audio = createAudioRoutes({ issueToken, readJson, sendJson, exportReport: true });
 
 const server = http.createServer(async (req, res) => {
     try {

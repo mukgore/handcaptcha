@@ -388,7 +388,8 @@ async function handleConsume(req, res) {
 }
 
 const audio = createAudioRoutes({ issueToken: sessionsStore.issueToken, readJson, sendJson,
-    collectDir: COLLECT_ONLY ? COLLECT_DIR : null });
+    collectDir: COLLECT_ONLY ? COLLECT_DIR : null,
+    exportReport: COLLECT_ONLY || process.env.AUDIO_EXPORT === '1' });
 
 const server = http.createServer(async (req, res) => {
     try {

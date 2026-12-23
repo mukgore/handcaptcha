@@ -98,7 +98,7 @@ function score(mode, motion, reader, frames) {
             : distance(f.u.map(apply), target));
         moves[k].push([f.u.map(apply), target]);
     }
-    if (errors.some(e => e.length < 3)) return fail('gap_not_tracked');
+    if (errors.some(e => e.length < 3)) return { ...fail('gap_not_tracked'), heardError: best.err, lagMs: Math.round(best.lag * 1000), fit: best.fit };
     const gapError = F.mean(errors.map(F.mean));
 
     // How much of the hidden movement was actually made: 1 = all of it, 0 = froze.
@@ -114,9 +114,31 @@ function score(mode, motion, reader, frames) {
     return {
         passed: !failed, ...(failed && { reason: failed }),
         score: .4 * part(best.err, limit.heard) + .6 * part(gapError, limit.gap),
-        heardError: best.err, gapError, gapMovement: slope, lagMs: Math.round(best.lag * 1000),
+        heardError: best.err, fit: best.fit, gapError, gapMovement: slope, lagMs: Math.round(best.lag * 1000),
         ...(mode === 'finger' && { gapJointErrorDeg: gapError * reader.meanRange }),
     };
 }
 
-module.exports = { calibrate, score, isHand, LIMITS };
+// Everything the verdict was based on, frame by frame, for the result file.
+function report(mode, motion, reader, frames, result) {
+    const r = v => Math.round(v * 1e4) / 1e4, rs = v => v.map(r);
+    const lag = (result.lagMs ?? 0) / 1000, step = .02;
+    return {
+        axes: mode === 'finger' ? ['opening'] : ['x', 'y', 'nearness'].slice(0, motion.dims),
+        limits: LIMITS[mode], durationSec: r(motion.duration), gapsSec: motion.gaps.map(rs),
+        targetStepSec: step,
+        target: Array.from({ length: Math.floor(motion.duration / step) + 1 }, (_, i) => rs(motion.at(i * step))),
+        frames: frames.map(f => {
+            const heardAt = f.t - lag, gap = motion.gaps.findIndex(([a, b]) => heardAt >= a && heardAt < b);
+            const section = heardAt < 0 ? 'before' : heardAt > motion.duration ? 'after' : gap >= 0 ? 'gap' : 'sound';
+            const target = motion.at(heardAt), value = f.hand && reader.value(f.hand);
+            const fitted = value && result.fit ? value.map((v, d) => result.fit[d][0] * v + result.fit[d][1]) : null;
+            return { t: f.t, part: f.part, section, target: rs(target), value: value && rs(value),
+                fitted: fitted && rs(fitted),
+                scored: Boolean(f.hand) && (section === 'sound' || (section === 'gap' && f.part === gap)),
+                ...(mode === 'finger' && f.hand && { jointAnglesDeg: F.jointAngles(f.hand).map(v => Math.round(v * 10) / 10) }) };
+        }),
+    };
+}
+
+module.exports = { calibrate, score, report, isHand, LIMITS };

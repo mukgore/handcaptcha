@@ -92,6 +92,15 @@ async function main() {
         const result = await page.evaluate(() => window.result), said = await page.evaluate(() => window.said);
         if (process.env.SHOT && !freeze) await page.screenshot({ path: `${process.env.SHOT}/${mode}.png` });
         await page.keyboard.press('Escape');
+        const [file] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
+        const text = require('fs').readFileSync(await file.path(), 'utf8'), data = JSON.parse(text);
+        const { frames, scoring, calibration } = data.attempts[0], good = frames.filter(f => f.evaluation?.scored);
+        assert.equal(data.outcome, freeze ? 'failed' : 'passed');
+        assert.ok(good.length > 100 && good.every(f => f.image.length === 21 && f.world.length === 21 && f.evaluation.value));
+        assert.ok(good.some(f => f.evaluation.section === 'gap') && scoring.target.length > 400 && Object.keys(calibration).length >= 2);
+        assert.ok(!text.includes('token') && data.guidance.length > 3);
+        console.log(file.suggestedFilename(), Math.round(text.length / 1024) + ' KB', frames.length + ' frames');
+        if (process.env.SHOT && !freeze) { await page.screenshot({ path: `${process.env.SHOT}/${mode}-end.png` }); await file.saveAs(`${process.env.SHOT}/${mode}.json`); }
         assert.ok(await page.locator(freeze ? '#begin' : '#status').isVisible());
         await context.close();
         assert.deepEqual(errors, []);

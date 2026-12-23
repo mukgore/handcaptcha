@@ -8,6 +8,7 @@ const HANDS_BASE = 'https://unpkg.com/@mediapipe/hands@0.4.1675469240/';
 const MAX_ATTEMPTS = 3;
 const LOST_MS = 1300;
 const byId = id => document.getElementById(id);
+const since = () => Math.round(performance.now() - record.began);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 class Stopped extends Error {}
@@ -19,6 +20,7 @@ let run = 0;                     // bumped to cancel everything in flight
 let latest = null;               // newest tracked hand, or null
 let lastSeen = null;             // newest hand that was not null
 let onFrame = null;
+let record = null;               // everything for the downloadable result file
 const alive = id => { if (id !== run) throw new Stopped(); };
 
 // ----- speech -----
@@ -28,6 +30,7 @@ let canSpeak = 'speechSynthesis' in window, speaking = 0;
 async function say(text) {
     const id = run;
     byId('status').textContent = text;
+    if (record && !record.endedAt) record.guidance.push({ ms: since(), text });
     speaking++;
     try {
         if (!canSpeak || !await utter(text)) {
@@ -143,7 +146,9 @@ function onResults(result) {
         const angles = world.map(p => [p.x, p.y, p.z].map(round));
         latest = { at: capturedAt.wall, points, position: F.handPosition(points),
             bend: F.mean(F.jointAngles(angles)), side: palmSide(image, result.multiHandedness?.[0]),
-            hand: page.mode === 'finger' ? angles : points };
+            hand: page.mode === 'finger' ? angles : points,
+            raw: { image: image.map(p => [p.x, p.y, p.z].map(round)), world: angles,
+                handedness: result.multiHandedness?.[0] && { label: result.multiHandedness[0].label, score: round(result.multiHandedness[0].score) } } };
         lastSeen = latest;
     }
     onFrame?.(latest, capturedAt);
@@ -264,9 +269,12 @@ const decode = base64 => ctx.decodeAudioData(Uint8Array.from(atob(base64), c => 
 
 async function trial(calibration) {
     const id = run;
+    const entry = { attempt: record.attempts.length + 1, startedMs: since(), calibration,
+        result: { passed: false, reason: 'interrupted' }, parts: [], frames: [] };
+    record.attempts.push(entry);
     const { ok, body } = await post('challenge', { calibration, source: 'human', ...page.options?.() });
     alive(id);
-    if (!ok) return { passed: false, reason: body.error };
+    if (!ok) return entry.result = { passed: false, reason: body.error };
     let { part } = body, frames = [], buffer = await decode(part.audio);
     alive(id);
     const zero = ctx.currentTime + .15;
@@ -275,6 +283,7 @@ async function trial(calibration) {
         const t = at.audio - zero;
         if (t <= 0) return;
         frames.push({ t: round(t), hand: h?.hand ?? null });
+        entry.frames.push({ t: round(t), detected: Boolean(h), ...h?.raw });
         if (h) missingSince = null;
         else { missingSince ??= at.wall; if (at.wall - missingSince > LOST_MS) lost = true; }
     };
@@ -283,14 +292,27 @@ async function trial(calibration) {
             play(buffer, zero + part.startAt);
             while (ctx.currentTime - zero < part.commitAt) {
                 await sleep(15); alive(id);
-                if (lost) throw new HandLost();
+                if (lost) { entry.result.reason = 'hand_lost'; throw new HandLost(); }
             }
             const sent = frames;
             frames = [];
+            const sentAt = performance.now();
             const reply = await post('next', { sessionId: body.sessionId, index: part.index, frames: sent });
             alive(id);
-            if (!reply.ok) return { passed: false, reason: reply.body.error };
-            if (reply.body.done) return reply.body;
+            entry.parts.push({ index: part.index, soundStartSec: round(part.startAt), commitSec: round(part.commitAt),
+                framesSent: sent.length, replyMs: Math.round(performance.now() - sentAt) });
+            if (!reply.ok) return entry.result = { passed: false, reason: reply.body.error };
+            if (reply.body.done) {
+                // The token is a credential, so it stays out of the file.
+                const { report, token, done, ...result } = reply.body;
+                entry.result = result;
+                if (report) {
+                    const { frames: scored, ...rest } = report, byTime = new Map(scored.map(f => [f.t, f]));
+                    entry.scoring = rest;
+                    entry.frames = entry.frames.map(f => ({ ...f, evaluation: byTime.get(f.t) ?? null }));
+                }
+                return reply.body;
+            }
             part = reply.body.part;
             buffer = await decode(part.audio);
             alive(id);
@@ -314,6 +336,8 @@ async function session() {
     // The first utterance must come straight from the click, or iOS stays silent.
     await say('카메라를 켤게요. 허용할지 물으면 허용을 눌러 주세요.');
     await openCamera(); alive(id);
+    const { width, height, frameRate, facingMode } = stream.getVideoTracks()[0].getSettings();
+    record.device.camera = { width, height, frameRate, facingMode, userFacing: userFacing() };
     const loading = loadTracker();
     loading.catch(() => {});
     await say(page.welcome);
@@ -344,6 +368,7 @@ async function attempts(id) {
             continue;
         }
         alive(id);
+        record.outcome = result.logged ? 'logged' : result.passed ? 'passed' : 'failed';
         window.dispatchEvent(new CustomEvent('audiocaptcha:result', { detail: result }));
         if (result.logged) { chime(); return say('기록했어요. 참여해 주셔서 고맙습니다.'); }
         if (result.passed) { chime(); return say('확인됐어요. 인증을 마쳤습니다.'); }
@@ -354,7 +379,30 @@ async function attempts(id) {
     }
 }
 
+function newRecord() {
+    return { format: 'handcaptcha-audio', version: 1, captcha: page.mode, options: page.options?.() ?? {},
+        startedAt: new Date().toISOString(), endedAt: null, outcome: 'stopped', began: performance.now(),
+        device: { userAgent: navigator.userAgent, screen: [screen.width, screen.height] }, guidance: [], attempts: [] };
+}
+function closeRecord() {
+    if (!record || record.endedAt) return;
+    record.endedAt = new Date().toISOString();
+    record.durationMs = since();
+    // Sound delay as the browser reports it; Bluetooth often adds more.
+    record.device.audio = { sampleRate: ctx?.sampleRate, baseLatencySec: ctx?.baseLatency, outputLatencySec: ctx?.outputLatency };
+    byId('download').hidden = !record.attempts.length;
+}
+function download() {
+    const { began, ...data } = record;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+    const link = Object.assign(document.createElement('a'), { href: url,
+        download: `handcaptcha-audio-${data.captcha}-${data.startedAt.replace(/[:.]/g, '-')}.json` });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 function finish() {
+    closeRecord();
     run++;
     onFrame = null; fatal = null; latest = lastSeen = null;
     silence();
@@ -370,6 +418,8 @@ function start(definition) {
     page = definition;
     byId('begin').addEventListener('click', async () => {
         const id = ++run;
+        record = newRecord();
+        byId('download').hidden = true;
         byId('setup').hidden = true;
         byId('camera').hidden = false;
         byId('stop').hidden = false;
@@ -378,10 +428,13 @@ function start(definition) {
         catch (error) {
             if (id !== run) return; // stopped by the user
             if (!(error instanceof Told)) console.error(error);
+            if (!(error instanceof Told)) record.outcome = 'error';
+            record.message = error.message;
             finish();
             await say(error instanceof Told ? error.message : '문제가 생겨 멈췄어요. 다시 시작해 주세요.').catch(() => {});
         }
     });
+    byId('download').addEventListener('click', download);
     const stop = () => {
         if (byId('stop').hidden) return;
         finish();

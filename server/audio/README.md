@@ -40,6 +40,18 @@ node server/audio/browser_check.cjs    # 두 페이지를 브라우저에서 끝
 - `gapError`: 끊긴 구간의 오차. 1번은 관절별 오차, 2번은 위치 오차
 - `gapMovement`: 끊긴 동안 실제로 움직인 비율. 1이면 목표만큼, 0이면 멈춤
 
+## 결과 파일 (JSON)
+
+끝나거나 멈추면 **결과 데이터 받기** 버튼이 나온다. 파일은 브라우저에서 만들어 그 기기에만 저장되며 카메라 영상과 인증 토큰은 들어 있지 않다.
+
+- 최상위: `captcha`, `options`, `outcome`(passed/failed/logged/stopped/error), 시작·종료 시각, `device`(브라우저, 카메라, 소리 지연), `guidance`(나온 음성 안내와 시각)
+- `attempts[]`: 시도별 `result`(점수·실패 이유·지연), `calibration`(보정 때의 손 좌표), `parts`(구간별 전송·응답 시간)
+- `attempts[].scoring`: 통과 기준, 끊긴 구간 `gapsSec`, 0.02초 간격의 목표 동작 `target`
+- `attempts[].frames[]`: `t`(소리 시작 기준 초), `detected`, `image`(MediaPipe 화면 좌표 21점 원본), `world`(3D 좌표 21점, m), `handedness`
+- `frames[].evaluation`: `section`(sound/gap/before/after), 그때의 `target`, 보정된 손의 값 `value`, 개인차를 맞춘 값 `fitted`, 채점에 쓰였는지 `scored`, 1번은 `jointAnglesDeg` 12개. 지연을 뺀 시각의 목표와 비교한 값이다.
+
+목표 동작(`scoring`, `evaluation`)은 채점이 끝난 뒤에만 나온다. `serve.cjs`에서는 항상, `index.cjs`에서는 `AUDIO_EXPORT=1` 또는 `COLLECT_ONLY=1`일 때만 포함된다. 봇 학습 자료가 될 수 있으므로 실제 서비스에서는 끈다.
+
 ## 한계
 
 - **통과 기준은 모의 데이터로 정했다.** `simulate.cjs`의 가상 사람과 봇으로 맞춘 값이며 실제 사람, 특히 시각장애인 참가자의 자료가 아니다. `COLLECT_ONLY=1`로 서버를 켜면 판정 없이 `server/data/collected/audio-*.json`에 기록된다.
