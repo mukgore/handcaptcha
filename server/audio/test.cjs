@@ -9,7 +9,7 @@ const { commitTimes } = require('./routes.cjs');
 const sim = require('./simulate.cjs');
 const { server, audio } = require('./serve.cjs');
 
-const VARIANTS = [['finger', 1], ['space', 2], ['space', 3]];
+const VARIANTS = [['finger', 1], ['space', 2], ['space', 3], ['mix', 2]];
 const samples = (wav, channel = 0, channels = 1) =>
     Array.from({ length: (wav.length - 44) / 2 / channels }, (_, i) => wav.readInt16LE(44 + 2 * (i * channels + channel)));
 const rms = x => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
@@ -81,7 +81,7 @@ for (const [mode, dims] of VARIANTS) test(`${mode} ${dims}D separates followers 
     const rate = (who, options) => {
         let passed = 0;
         for (let i = 0; i < n; i++) {
-            const m = createMotion(dims, random), { reader } = calibrate(mode, dims, sim.calibration(mode, dims, random));
+            const m = createMotion(dims, random, { together: mode === 'mix' }), { reader } = calibrate(mode, dims, sim.calibration(mode, dims, random));
             passed += score(mode, m, reader, sim.record(mode, m, sim.followers[who](m, random), { random, ...options })).passed;
         }
         return passed / n;
@@ -89,10 +89,11 @@ for (const [mode, dims] of VARIANTS) test(`${mode} ${dims}D separates followers 
     assert.ok(rate('person') >= .85);
     assert.ok(rate('person', { fps: 10 }) >= .75, 'slow phone');
     assert.equal(rate('still'), 0);
+    if (dims > 1) assert.ok(rate('oneAxis') <= .1, 'follows only one of the movements');
     for (const bot of ['freeze', 'sweep', 'replay']) assert.ok(rate(bot) <= .15, bot);
 });
 
-test('the server reveals sound part by part and keeps the two CAPTCHAs apart', async t => {
+test('the server reveals sound part by part and keeps the CAPTCHAs apart', async t => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => server.close());
     const base = `http://127.0.0.1:${server.address().port}`;
@@ -100,7 +101,7 @@ test('the server reveals sound part by part and keeps the two CAPTCHAs apart', a
         const r = await fetch(`${base}/api/audio/${path}`, { method: 'POST', body: JSON.stringify(body) });
         return { status: r.status, body: await r.json() };
     };
-    for (const url of ['/audio-finger/', '/audio-space/', '/audio-common/common.js', '/api/audio/cue/open.wav'])
+    for (const url of ['/audio-finger/', '/audio-space/', '/audio-mix/', '/audio-common/common.js', '/api/audio/cue/mix_left.wav', '/api/audio/cue/open.wav'])
         assert.equal((await fetch(base + url)).status, 200, url);
     for (const url of ['/server/audio/motion.cjs', '/audio-common/../../server/sessions.cjs', '/api/audio/cue/constructor.wav'])
         assert.equal((await fetch(base + url)).status, 404, url);
@@ -114,7 +115,7 @@ test('the server reveals sound part by part and keeps the two CAPTCHAs apart', a
         let { part } = body;
         for (let k = 0; ; k++) {
             assert.deepEqual(Object.keys(part).sort(), ['audio', 'commitAt', 'index', 'last', 'parts', 'startAt']);
-            const seconds = (Buffer.from(part.audio, 'base64').length - 44) / 2 / (mode === 'space' ? 2 : 1) / RATE;
+            const seconds = (Buffer.from(part.audio, 'base64').length - 44) / 2 / (mode === 'finger' ? 1 : 2) / RATE;
             const soundEnd = k < 2 ? motion.gaps[k][0] : motion.duration;
             assert.ok(Math.abs(part.startAt + seconds - soundEnd) < .01, 'sound stops where the gap starts');
             await new Promise(r => setTimeout(r, Math.max(0, began + commits[k] * 1000 + 20 - Date.now())));
@@ -129,11 +130,10 @@ test('the server reveals sound part by part and keeps the two CAPTCHAs apart', a
         return (await post(`${nextMode}/next`, { sessionId: body.sessionId, index, frames: [] })).body.error;
     };
     const results = await Promise.all([
-        attempt('finger', 1, 'extrapolate'), attempt('space', 2, 'extrapolate'), attempt('space', 3, 'extrapolate'), attempt('finger', 1, 'still'),
-        rejected('finger', 'finger', 0), rejected('finger', 'space', 0), rejected('space', 'space', 1),
+        attempt('finger', 1, 'extrapolate'), attempt('space', 2, 'extrapolate'), attempt('space', 3, 'extrapolate'), attempt('mix', 2, 'extrapolate'), attempt('finger', 1, 'still'), attempt('mix', 2, 'oneAxis'),
+        rejected('finger', 'finger', 0), rejected('finger', 'space', 0), rejected('space', 'space', 1), rejected('mix', 'space', 0),
     ]);
-    for (const r of results.slice(0, 3)) { assert.ok(r.passed, JSON.stringify(r)); assert.ok(r.token); }
-    assert.equal(results[3].passed, false);
-    assert.equal(results[3].token, undefined);
-    assert.deepEqual(results.slice(4), ['too_early', 'no_such_session', 'wrong_part']);
+    for (const r of results.slice(0, 4)) { assert.ok(r.passed, JSON.stringify(r)); assert.ok(r.token); }
+    for (const r of results.slice(4, 6)) { assert.equal(r.passed, false); assert.equal(r.token, undefined); }
+    assert.deepEqual(results.slice(6), ['too_early', 'no_such_session', 'wrong_part', 'no_such_session']);
 });

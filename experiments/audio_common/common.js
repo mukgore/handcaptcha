@@ -1,4 +1,4 @@
-/* Shared by the two audio CAPTCHA pages: speech, camera, spoken hand-placement
+/* Shared by the audio CAPTCHA pages: speech, camera, spoken hand-placement
    guidance and the listen-and-move trial. Each page supplies its own
    calibration and wording through AudioCaptcha.start(). */
 const AudioCaptcha = (() => {
@@ -146,7 +146,8 @@ function onResults(result) {
         const angles = world.map(p => [p.x, p.y, p.z].map(round));
         latest = { at: capturedAt.wall, points, position: F.handPosition(points),
             bend: F.mean(F.jointAngles(angles)), side: palmSide(image, result.multiHandedness?.[0]),
-            hand: page.mode === 'finger' ? angles : points,
+            hand: page.mode === 'finger' ? angles : page.mode === 'space' ? points
+                : points.map((p, i) => [...p, ...angles[i]]),
             raw: { image: image.map(p => [p.x, p.y, p.z].map(round)), world: angles,
                 handedness: result.multiHandedness?.[0] && { label: result.multiHandedness[0].label, score: round(result.multiHandedness[0].score) } } };
         lastSeen = latest;

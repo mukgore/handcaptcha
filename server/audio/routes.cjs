@@ -1,5 +1,5 @@
-// HTTP routes for the two audio CAPTCHAs. They are separate products with
-// separate pages and endpoints (/api/audio/finger/*, /api/audio/space/*); a
+// HTTP routes for the audio CAPTCHAs. They are separate products with
+// separate pages and endpoints (/api/audio/{finger,space,mix}/*); a
 // session made by one is not accepted by the other.
 //
 // An attempt is cut into parts at the silent gaps:
@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { createMotion } = require('./motion.cjs');
 const { render, cue } = require('./synth.cjs');
-const { calibrate, score, report, isHand } = require('./score.cjs');
+const { calibrate, score, report, validHand } = require('./score.cjs');
 
 const EARLY_COMMIT = .45; // the rest of the gap is time to fetch the next part
 const END_MARGIN = .7;    // keep recording after the last sound: people lag
@@ -42,13 +42,13 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
 
     async function challenge(req, res, mode) {
         const body = await readJson(req);
-        const dims = mode === 'finger' ? 1 : body.dims === 3 ? 3 : 2;
+        const dims = mode === 'finger' ? 1 : mode === 'space' && body.dims === 3 ? 3 : 2;
         const { reader, error } = calibrate(mode, dims, body.calibration);
         if (error) return sendJson(res, 400, { error });
         sweep();
         if (sessions.size >= MAX_SESSIONS) return sendJson(res, 503, { error: 'busy' });
         const sessionId = crypto.randomBytes(16).toString('hex');
-        const s = { mode, reader, motion: createMotion(dims), part: 0, committed: 0, frames: [],
+        const s = { mode, reader, motion: createMotion(dims, Math.random, { together: mode === 'mix' }), part: 0, committed: 0, frames: [],
             source: typeof body.source === 'string' ? body.source.slice(0, 64) : 'unknown',
             expires: Date.now() + TTL_MS };
         sessions.set(sessionId, s);
@@ -70,8 +70,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         for (const f of (Array.isArray(body.frames) ? body.frames : []).slice(0, MAX_FRAMES)) {
             if (!f || !Number.isFinite(f.t) || f.t <= at || f.t > s.commitAt + .05) continue;
             at = f.t;
-            const ok = isHand(f.hand) && (s.mode === 'space' || f.hand.every(p => p.length >= 3));
-            s.frames.push({ t: f.t, hand: ok ? f.hand : null, part: s.part });
+            s.frames.push({ t: f.t, hand: validHand(s.mode, f.hand) ? f.hand : null, part: s.part });
         }
         s.committed = s.commitAt;
         s.part++;
@@ -105,7 +104,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
             res.end(wav);
             return true;
         }
-        const [, mode, action] = /^\/api\/audio\/(finger|space)\/(challenge|next)$/.exec(pathname) || [];
+        const [, mode, action] = /^\/api\/audio\/(finger|space|mix)\/(challenge|next)$/.exec(pathname) || [];
         if (mode && req.method === 'POST') await (action === 'next' ? next : challenge)(req, res, mode);
         else sendJson(res, 404, { error: 'not_found' });
         return true;
@@ -118,6 +117,7 @@ const CLIENTS = path.join(__dirname, '..', '..', 'experiments');
 const AUDIO_CLIENT_DIRS = {
     '/audio-finger': path.join(CLIENTS, 'audio_finger'),
     '/audio-space': path.join(CLIENTS, 'audio_space'),
+    '/audio-mix': path.join(CLIENTS, 'audio_mix'),
     '/audio-common': path.join(CLIENTS, 'audio_common'),
 };
 

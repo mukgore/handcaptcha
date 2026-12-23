@@ -1,6 +1,7 @@
 // Random target motion for one attempt: D values in [0,1] over time.
 //   finger: [opening]            0 = fist, 1 = open hand
 //   space:  [x, y] or [x, y, nearness]
+//   mix:    [x, opening]
 //
 // Each silent gap lies inside one long, constant-speed stroke, with at least
 // 0.75 s of that stroke audible first. That is what makes the hidden part
@@ -12,19 +13,20 @@ const LEAD = [.8, 1.05];  // audible part of the stroke before the gap
 const TAIL = .4;          // stroke left after the gap
 const SMOOTH = .24;       // corners are rounded over this window (seconds)
 
-function createMotion(dims, random = Math.random) {
+// together: at least one gap hides a stroke that moves two axes at once.
+function createMotion(dims, random = Math.random, { together = false } = {}) {
     const between = (a, b) => a + (b - a) * random();
     const low = () => between(0, .08), high = () => between(.92, 1);
     const flip = v => v > .5 ? low() : high();
     const middle = () => between(.42, .58);
     const corner = () => Array.from({ length: dims }, () => random() < .5 ? low() : high());
 
-    const knots = [], gaps = [];
+    const knots = [], gaps = [], bothIn = together ? Math.floor(2 * random()) : -1;
     const add = (duration, point) => knots.push({ t: (knots.at(-1)?.t ?? 0) + duration, p: point });
     const stroke = () => {
         const from = knots.at(-1), lead = between(...LEAD);
         // Move one axis, or two at once; never three, which is too hard to follow.
-        const axes = [...Array(dims).keys()].sort(() => random() - .5).slice(0, dims > 1 && random() < .5 ? 2 : 1);
+        const axes = [...Array(dims).keys()].sort(() => random() - .5).slice(0, dims > 1 && (gaps.length === bothIn || random() < .5) ? 2 : 1);
         gaps.push([from.t + lead, from.t + lead + GAP]);
         add(lead + GAP + TAIL, from.p.map((v, i) => axes.includes(i) ? flip(v) : v));
     };

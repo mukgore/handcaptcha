@@ -1,4 +1,4 @@
-// Runs only the two audio CAPTCHAs, without the video pool's private answers.
+// Runs only the audio CAPTCHAs, without the video pool's private answers.
 //   node server/audio/serve.cjs [port]   (default 8775)
 'use strict';
 const http = require('http');
@@ -45,6 +45,6 @@ if (require.main === module) {
     const port = Number(process.argv[2] || process.env.PORT || 8775);
     // Hosts such as Render set PORT and connect from outside, so listen everywhere there.
     server.listen(port, process.env.PORT ? '0.0.0.0' : '127.0.0.1', () => console.log(
-        `손가락: http://localhost:${port}/audio-finger/\n이어폰: http://localhost:${port}/audio-space/`));
+        `손가락: http://localhost:${port}/audio-finger/\n이어폰: http://localhost:${port}/audio-space/\n섞은 것: http://localhost:${port}/audio-mix/`));
 }
 module.exports = { server, audio };

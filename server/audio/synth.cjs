@@ -5,6 +5,8 @@
 //           either cue alone is enough).
 //   space:  two channels for earphones. x -> binaural direction, y -> pitch,
 //           nearness -> loudness.
+//   mix:    two channels. x -> binaural direction, hand opening -> pitch and
+//           loudness. No height: pitch is already taken by the opening.
 //
 // Height uses pitch because up/down hearing depends on the listener's own ear
 // shape and is unreliable with generic filters. Left/right does not have that
@@ -25,6 +27,7 @@ const pitch = v => 196 * 2 ** (2 * v);
 
 function controls(mode, point) {
     if (mode === 'finger') return { freq: pitch(point[0]), gain: db(-16 + 16 * point[0]), azimuth: 0 };
+    if (mode === 'mix') return { ...controls('finger', [point[1]]), azimuth: (point[0] * 2 - 1) * MAX_AZIMUTH };
     return {
         freq: pitch(point[1]),
         gain: point.length > 2 ? db(-16 + 16 * point[2]) : db(-4),
@@ -51,7 +54,7 @@ function render(mode, valueAt, from, to) {
             let s = 0;
             for (let h = 0; h < HARMONICS.length; h++) s += HARMONICS[h] * Math.sin(phase * (h + 1));
             s /= HARMONIC_SUM;
-            if (mode === 'space') { // a little breath noise makes direction easier to hear
+            if (mode !== 'finger') { // a little breath noise makes direction easier to hear
                 noise += .5 * ((Math.random() * 2 - 1) - noise);
                 s = .85 * s + .15 * noise;
             }
@@ -98,6 +101,8 @@ const CUES = {
     left: ['space', [0, .5, .7]], right: ['space', [1, .5, .7]],
     down: ['space', [.5, 0, .7]], up: ['space', [.5, 1, .7]],
     far: ['space', [.5, .5, 0]], near: ['space', [.5, .5, 1]],
+    mix_left: ['mix', [0, 1]], mix_right: ['mix', [1, 1]],
+    mix_open: ['mix', [.5, 1]], mix_fist: ['mix', [.5, 0]],
 };
 const cache = new Map();
 function cue(name) {

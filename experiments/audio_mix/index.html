@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>소리를 따라 손을 옮기며 펴고 쥐기</title>
+<link rel="stylesheet" href="/audio-common/style.css">
+</head>
+<body>
+<main>
+    <h1>소리를 따라 손을 옮기며 펴고 쥐기</h1>
+    <div id="setup" class="setup">
+        <p>이어폰을 양쪽 귀에 끼고, 소리가 나는 쪽으로 손을 옮깁니다. 동시에 소리가 높고 커지면 손을 펴고, 낮고 작아지면 주먹을 쥡니다. 화면을 보지 않아도 됩니다.</p>
+        <button type="button" id="begin">시작</button>
+        <p class="note">카메라 영상은 저장하거나 전송하지 않습니다. 손의 관절 좌표만 서버로 보냅니다.</p>
+    </div>
+    <p id="status">시작 버튼을 누르면 음성으로 안내합니다.</p>
+    <div id="live" role="alert" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
+    <button type="button" class="stop" id="stop" hidden>멈추기</button>
+    <button type="button" class="stop" id="download" hidden>결과 데이터 받기 (JSON)</button>
+    <video id="camera" muted playsinline hidden aria-hidden="true"></video>
+</main>
+<script src="/audio-common/features.js"></script>
+<script src="/audio-common/common.js"></script>
+<script src="/audio-common/calibrate.js"></script>
+<script src="/audio-mix/mix.js"></script>
+</body>
+</html>

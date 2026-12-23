@@ -1,4 +1,4 @@
-// Drives both pages in a real browser with a simulated person: a fake hand
+// Drives every page in a real browser with a simulated person: a fake hand
 // tracker answers the spoken guidance, moves with the target and must pass;
 // a second one stops moving in the silences and must not.
 //   node server/audio/browser_check.cjs      (needs Playwright)
@@ -23,7 +23,7 @@ function install({ shapes, mode, freeze }) {
     const realFetch = window.fetch;
     window.fetch = async (url, options) => {
         const name = /cue\/(\w+)\.wav/.exec(url)?.[1];
-        if (name) cue = name;
+        if (name) cue = name.replace('mix_', '');
         const response = await realFetch(url, options);
         if (/challenge$/.test(url)) {
             const { sessionId } = await response.clone().json();
@@ -46,8 +46,9 @@ function install({ shapes, mode, freeze }) {
             return motion.table[Math.min(motion.table.length - 1, Math.round(t * 50))];
         }
         // "Put it back in the middle" ends the calibration.
-        if (/가운데로 가져와|시작할게요|소리에 맞춰|움직이는 대로 손을 천천히/.test(said.at(-1))) cue = null;
+        if (/가운데로 가져와|시작할게요|소리에 맞춰|두 가지를 함께|움직이는 대로 손을 천천히/.test(said.at(-1))) cue = null;
         if (mode === 'finger') return [cue === 'fist' ? 0 : 1];
+        if (mode === 'mix') return [{ left: .05, right: .95 }[cue] ?? .5, cue === 'fist' ? 0 : 1];
         return { left: [.05, .5], right: [.95, .5], up: [.5, .95], down: [.5, .05] }[cue] || [.5, .5];
     };
     window.Hands = class {
@@ -57,9 +58,9 @@ function install({ shapes, mode, freeze }) {
         async send({ image }) {
             await new Promise(r => setTimeout(r, 30));
             const p = pose(), aspect = image.videoHeight / image.videoWidth;
-            const opening = mode === 'finger' ? p[0] : 1;
+            const opening = mode === 'finger' ? p[0] : mode === 'mix' ? p[1] : 1;
             const world = shapes[Math.round(Math.max(0, Math.min(1, opening)) * 100)];
-            let [x, y] = mode === 'finger' ? [.5, .25] : [.25 + .5 * p[0], .1 + .4 * p[1]];
+            let [x, y] = mode === 'finger' ? [.5, .25] : mode === 'mix' ? [.25 + .5 * p[0], .3] : [.25 + .5 * p[0], .1 + .4 * p[1]];
             if (misplaced > 0) { misplaced--; x = .2; } // first: too far to the user's left
             const lm = world.map(q => ({ x: 1 - (x + 1.6 * q[0]), y: 1 - (y + 1.6 * q[1]) / aspect, z: q[2] }));
             this.done({ multiHandLandmarks: [lm], multiHandedness: [],
@@ -109,9 +110,10 @@ async function main() {
         return result;
     };
     try {
-        const [a, b, c, d] = await Promise.all([run('finger', false), run('space', false), run('finger', true), run('space', true)]);
-        assert.ok(a.passed && a.token && b.passed && b.token);
-        assert.ok(!c.passed && !d.passed);
+        const modes = ['finger', 'space', 'mix'];
+        const [follow, freeze] = await Promise.all([false, true].map(f => Promise.all(modes.map(m => run(m, f)))));
+        assert.ok(follow.every(r => r.passed && r.token));
+        assert.ok(freeze.every(r => !r.passed && !r.token));
         console.log('BROWSER CHECK PASSED');
     } finally { await browser.close(); server.close(); }
 }

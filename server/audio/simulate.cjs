@@ -31,16 +31,24 @@ function handShape(opening, { noise = 0, random = Math.random, bendOf = v => v }
     return points.map(p => p.map(v => v + noise * gaussian(random)));
 }
 // Palm at a [0,1]^D position inside the camera view, in features.js user frame.
-function handAt([x, y, z = .5], { noise = 0, random = Math.random } = {}) {
+function handAt([x, y, z = .5], { noise = 0, random = Math.random, shape = handShape(1) } = {}) {
     const size = 1.6 * Math.exp(.6 * (z - .5));
-    return handShape(1).map(p => [.25 + .5 * x + size * p[0] + noise * gaussian(random),
+    return shape.map(p => [.25 + .5 * x + size * p[0] + noise * gaussian(random),
         .1 + .4 * y + size * p[1] + noise * gaussian(random)]);
+}
+
+// Both at once: image position plus 3D joints, as the mix CAPTCHA sends them.
+function handMix([x, opening], { noise = 0, random = Math.random, bendOf } = {}) {
+    const shape = handShape(opening, { noise: noise / 2, random, bendOf });
+    return handAt([x, .5], { noise, random, shape }).map((p, i) => [...p, ...shape[i]]);
 }
 
 function calibration(mode, dims, random = Math.random) {
     const many = make => Array.from({ length: 12 }, make);
     if (mode === 'finger') return Object.fromEntries([['open', .97], ['fist', .03]].map(([name, v]) =>
         [name, many(() => handShape(v, { noise: .001, random }))]));
+    if (mode === 'mix') return Object.fromEntries(Object.entries({ left: [0, .97], right: [1, .97], open: [.5, .97], fist: [.5, .03] })
+        .map(([name, p]) => [name, many(() => handMix(p, { noise: .003, random }))]));
     const out = {};
     [['left', 'right'], ['down', 'up'], ['far', 'near']].slice(0, dims).forEach((names, d) => names.forEach((name, side) => {
         const p = [.5, .5, .5]; p[d] = side;
@@ -69,11 +77,13 @@ const followers = {
         };
     },
     freeze: (m, random) => followers.person(m, random, { attentive: 0 }), // follows sound, stops in silence
+    // Follows one of the movements and ignores the rest.
+    oneAxis(m, random) { const f = followers.person(m, random), keep = Math.floor(m.dims * random()); return t => f(t).map((v, d) => d === keep ? v : .5); },
     still: m => () => Array(m.dims).fill(.5),
     // Sweeps back and forth without listening.
     sweep(m, random) { const f = .15 + .3 * random(), p = Array.from({ length: m.dims }, () => 6.28 * random()); return t => p.map(q => .5 + .48 * Math.sin(q + 6.28 * f * t)); },
     // Another attempt's correct answer, replayed.
-    replay(m, random) { const other = require('./motion.cjs').createMotion(m.dims, random); return t => other.at(t); },
+    replay(m, random) { const other = require('./motion.cjs').createMotion(m.dims, random, { together: true }); return t => other.at(t); },
     // Signal processing: reads the pitch perfectly, extends the last slope.
     extrapolate(m) { return t => { const g = inGap(m, t); if (!g) return m.at(t); const a = m.at(g[0] - .3), b = m.at(g[0] - .13); return b.map((v, d) => clamp(v + (v - a[d]) / .17 * (t - g[0] + .13))); }; },
 };
@@ -86,10 +96,10 @@ function record(mode, m, follow, { fps = 24, random = Math.random, dropout = .03
     for (let t = .02; t < commits.at(-1); t += 1 / fps) {
         const p = follow(t);
         const hand = random() < dropout ? null
-            : mode === 'finger' ? handShape(p[0], { noise: .002, random, bendOf }) : handAt(p, { noise: .004, random });
+            : mode === 'finger' ? handShape(p[0], { noise: .002, random, bendOf }) : mode === 'mix' ? handMix(p, { noise: .004, random, bendOf }) : handAt(p, { noise: .004, random });
         frames.push({ t, hand, part: commits.findIndex(c => t <= c) });
     }
     return frames;
 }
 
-module.exports = { rng, handShape, handAt, calibration, followers, record };
+module.exports = { rng, handShape, handAt, handMix, calibration, followers, record };

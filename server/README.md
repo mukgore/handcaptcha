@@ -82,8 +82,9 @@ of those two locations to have the files — see `attack-harness/common.py`'s
 
 ## Audio CAPTCHAs
 
-Two separate audio-only CAPTCHAs are mounted at `/audio-finger/` and
-`/audio-space/`, with their own API under `/api/audio/{finger,space}/`. They
+Three separate audio-only CAPTCHAs are mounted at `/audio-finger/`,
+`/audio-space/` and `/audio-mix/`, with their own API under
+`/api/audio/{finger,space,mix}/`. They
 need no clips or private answers. See `audio/README.md`.
 
 ## API
