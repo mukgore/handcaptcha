@@ -13,11 +13,11 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { createMotion } = require('./motion.cjs');
+const { createMotion, createSpaceMotion } = require('./motion.cjs');
 const { render, cue } = require('./synth.cjs');
 const { calibrate, score, report, validHand } = require('./score.cjs');
 
-const EARLY_COMMIT = .45; // the rest of the gap is time to fetch the next part
+const EARLY_COMMIT = .55; // the rest of the gap is time to fetch the next part
 const END_MARGIN = .7;    // keep recording after the last sound: people lag
 const SLACK_MS = 4000;    // network + start delay allowed in total
 const TTL_MS = 2 * 60 * 1000, MAX_SESSIONS = 500, MAX_FRAMES = 1500;
@@ -30,14 +30,23 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
     const sweep = () => { for (const [id, s] of sessions) if (s.expires < Date.now()) sessions.delete(id); };
     setInterval(sweep, 30_000).unref();
 
+    function renderPart(s, k) {
+        const { motion } = s, { gaps } = motion;
+        return render(s.mode, motion.at, k ? gaps[k - 1][1] : 0, k === gaps.length ? motion.duration : gaps[k][0]).toString('base64');
+    }
     function issuePart(s) {
         const { motion, part: k } = s, { gaps } = motion, last = k === gaps.length;
-        const start = k ? gaps[k - 1][1] : 0, end = last ? motion.duration : gaps[k][0];
+        const start = k ? gaps[k - 1][1] : 0;
+        const audio = s.ready ?? renderPart(s, k);
+        s.ready = null;
+        // Have the next sound waiting: rendering it on request took so long on a
+        // small server that the sound came back late after the gap.
+        if (!last) setTimeout(() => { s.ready = renderPart(s, k + 1); }, 300).unref();
         const commitAt = commitTimes(motion)[k];
         s.startedAt ??= Date.now();
         s.commitAt = commitAt;
         return { index: k, parts: gaps.length + 1, last, startAt: start, commitAt,
-            audio: render(s.mode, motion.at, start, end).toString('base64') };
+            audio };
     }
 
     async function challenge(req, res, mode) {
@@ -48,7 +57,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         sweep();
         if (sessions.size >= MAX_SESSIONS) return sendJson(res, 503, { error: 'busy' });
         const sessionId = crypto.randomBytes(16).toString('hex');
-        const s = { mode, reader, motion: createMotion(dims, Math.random, { together: mode === 'mix' }), part: 0, committed: 0, frames: [],
+        const s = { mode, reader, motion: mode === 'space' ? createSpaceMotion(dims) : createMotion(dims, Math.random, { together: mode === 'mix' }), part: 0, committed: 0, frames: [],
             source: typeof body.source === 'string' ? body.source.slice(0, 64) : 'unknown',
             expires: Date.now() + TTL_MS };
         sessions.set(sessionId, s);

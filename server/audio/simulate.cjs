@@ -76,6 +76,20 @@ const followers = {
             return p.map((v, d) => clamp(.5 + gain * (v - .5) + .06 * Math.sin(wobble[d][0] + 6.28 * wobble[d][1] * t)));
         };
     },
+    // Modelled on the first real session: hears only which way each axis is
+    // moving, reacts late, and heads for the edge at their own speed.
+    direction(m, random, { attentive = 1 } = {}) {
+        const lag = .45 + .4 * random(), speed = .35 + .35 * random(), step = .02, path = [];
+        const p = m.at(0).map(v => v + .1 * gaussian(random)), heading = Array(m.dims).fill(0);
+        for (let t = 0; t < m.duration + 2; t += step) {
+            const h = t - lag, gap = inGap(m, h);
+            if (!gap && h > .2) m.at(h).forEach((v, d) => { const s = (v - m.at(h - .2)[d]) / .2; if (Math.abs(s) > .15) heading[d] = Math.sign(s); });
+            if (!gap || attentive) p.forEach((v, d) => { p[d] = Math.max(-.2, Math.min(1.2, v + heading[d] * speed * step)); });
+            path.push([...p]);
+        }
+        return t => path[Math.min(path.length - 1, Math.round(t / step))].map(v => v + .02 * gaussian(random));
+    },
+    directionFreeze: (m, random) => followers.direction(m, random, { attentive: 0 }),
     freeze: (m, random) => followers.person(m, random, { attentive: 0 }), // follows sound, stops in silence
     // Follows one of the movements and ignores the rest.
     oneAxis(m, random) { const f = followers.person(m, random), keep = Math.floor(m.dims * random()); return t => f(t).map((v, d) => d === keep ? v : .5); },
@@ -83,11 +97,12 @@ const followers = {
     // Sweeps back and forth without listening.
     sweep(m, random) { const f = .15 + .3 * random(), p = Array.from({ length: m.dims }, () => 6.28 * random()); return t => p.map(q => .5 + .48 * Math.sin(q + 6.28 * f * t)); },
     // Another attempt's correct answer, replayed.
-    replay(m, random) { const other = require('./motion.cjs').createMotion(m.dims, random, { together: true }); return t => other.at(t); },
+    replay(m, random) { const other = makeMotion(m.mode, m.dims, random); return t => other.at(t); },
     // Signal processing: reads the pitch perfectly, extends the last slope.
     extrapolate(m) { return t => { const g = inGap(m, t); if (!g) return m.at(t); const a = m.at(g[0] - .3), b = m.at(g[0] - .13); return b.map((v, d) => clamp(v + (v - a[d]) / .17 * (t - g[0] + .13))); }; },
 };
 
+const { createMotion, createSpaceMotion } = require('./motion.cjs');
 const { commitTimes } = require('./routes.cjs');
 function record(mode, m, follow, { fps = 24, random = Math.random, dropout = .03 } = {}) {
     const commits = commitTimes(m), frames = [];
@@ -102,4 +117,10 @@ function record(mode, m, follow, { fps = 24, random = Math.random, dropout = .03
     return frames;
 }
 
-module.exports = { rng, handShape, handAt, handMix, calibration, followers, record };
+// The motion each CAPTCHA really uses.
+function makeMotion(mode, dims, random) {
+    const m = mode === 'space' ? createSpaceMotion(dims, random) : createMotion(dims, random, { together: mode === 'mix' });
+    return { ...m, mode };
+}
+
+module.exports = { makeMotion, rng, handShape, handAt, handMix, calibration, followers, record };

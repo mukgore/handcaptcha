@@ -6,15 +6,16 @@
 'use strict';
 const F = require('../../experiments/audio_common/features.js');
 
-const MAX_LAG = .9, LAG_STEP = .03;
+const MAX_LAG = { finger: .9, space: 1.05, mix: .9 }, LAG_STEP = .03;
 const GAIN = [.6, 1.6], OFFSET = .35;
+const MIN_HEARD_MOVEMENT = .4;
 const MIN_FINGER_RANGE = 25;      // mean degrees between fist and open hand
 const MIN_REACH = [.12, .09, .15]; // image widths; the last is log palm size
 const MIN_FPS = 5;
 // Set from the simulated people and bots in test.cjs, NOT from human data.
 const LIMITS = {
     finger: { heard: .16, gap: .24, slope: .4 },
-    space: { heard: .16, gap: .22, slope: .4 },
+    space: { heard: .20, gap: .22, slope: .4 },
     mix: { heard: .16, gap: .24, slope: .3 }, // the worse of the two movements must meet these
 };
 const AXES = [['left', 'right'], ['down', 'up'], ['far', 'near']];
@@ -60,7 +61,8 @@ function calibrate(mode, dims, poses) {
         if (b[d] - a[d] < MIN_REACH[d]) return { error: b[d] < a[d] - MIN_REACH[d] ? 'calibration_reversed' : 'calibration_too_small' };
         lo.push(a[d]); hi.push(b[d]);
     }
-    const place = hand => F.handPosition(hand).slice(0, axes).map((v, d) => (v - lo[d]) / (hi[d] - lo[d]));
+    // Reaching past the edge is not an error: nobody can hear where the edge is.
+    const place = hand => F.handPosition(hand).slice(0, axes).map((v, d) => clamp((v - lo[d]) / (hi[d] - lo[d]), 0, 1));
     return { reader: mode === 'mix' ? { ...fingers, value: hand => [...place(hand), fingers.opening(hand)] } : { value: place } };
 }
 
@@ -75,7 +77,7 @@ function score(mode, motion, reader, frames) {
 
     const { dims } = motion;
     let best = null;
-    for (let lag = 0; lag <= MAX_LAG + 1e-9; lag += LAG_STEP) {
+    for (let lag = 0; lag <= MAX_LAG[mode] + 1e-9; lag += LAG_STEP) {
         const pairs = [];
         for (const f of seen) {
             const t = f.t - lag;
@@ -95,10 +97,20 @@ function score(mode, motion, reader, frames) {
     }
     if (!best) return fail('hand_not_tracked');
 
-    // mix: one well-followed movement must not hide an ignored one.
-    const heard = mode !== 'mix' ? best.err : Math.max(...best.fit.map(([g, b], d) => F.mean(seen
+    // One well-followed axis must not hide an ignored one.
+    const heard = mode === 'finger' ? best.err : Math.max(...best.fit.map(([g, b], d) => F.mean(seen
         .filter(f => f.t >= best.lag && f.t - best.lag <= motion.duration && inGap(f.t - best.lag) < 0)
         .map(f => Math.abs(g * f.u[d] + b - motion.at(f.t - best.lag)[d])))));
+    // An axis held still can keep a small average error when its target rests a
+    // lot, so also ask how much of the audible movement was made on each axis.
+    const heardMovement = best.fit.map(([g], d) => {
+        const pairs = seen.map(f => [g * f.u[d], f.t - best.lag])
+            .filter(([, t]) => t >= 0 && t <= motion.duration && inGap(t) < 0).map(([u, t]) => [u, motion.at(t)[d]]);
+        const mu = F.mean(pairs.map(p => p[0])), mt = F.mean(pairs.map(p => p[1]));
+        const asked = pairs.reduce((s, [, t]) => s + (t - mt) ** 2, 0);
+        // The sound may never use this axis at all (3D uses two of the three).
+        return asked / pairs.length < .005 ? 1 : pairs.reduce((s, [u, t]) => s + (u - mu) * (t - mt), 0) / asked;
+    });
     const errors = motion.gaps.map(() => []);
     const moves = motion.gaps.map(() => []);
     for (const f of seen) {
@@ -127,13 +139,13 @@ function score(mode, motion, reader, frames) {
     }
     const sum = v => v.reduce((a, b) => a + b, 0), slopes = uts.map((v, d) => v / tts[d]);
     const slope = mode === 'mix' ? Math.min(...slopes) : sum(uts) / sum(tts), limit = LIMITS[mode];
-    const failed = heard > limit.heard ? 'did_not_follow' : slope < limit.slope ? 'stopped_in_gap'
+    const failed = heard > limit.heard || Math.min(...heardMovement) < MIN_HEARD_MOVEMENT ? 'did_not_follow' : slope < limit.slope ? 'stopped_in_gap'
         : gapError > limit.gap ? 'gap_too_far' : null;
     const part = (e, max) => clamp(1 - e / (2 * max), 0, 1);
     return {
         passed: !failed, ...(failed && { reason: failed }),
         score: .4 * part(heard, limit.heard) + .6 * part(gapError, limit.gap),
-        heardError: heard, fit: best.fit, gapError, gapMovement: slope, lagMs: Math.round(best.lag * 1000),
+        heardError: heard, heardMovement, fit: best.fit, gapError, gapMovement: slope, lagMs: Math.round(best.lag * 1000),
         ...(mode !== 'space' && { gapJointErrorDeg: gapErrors.at(-1) * reader.meanRange }),
         ...(mode === 'mix' && { gapErrorByAxis: gapErrors, gapMovementByAxis: slopes }),
     };

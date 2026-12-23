@@ -6,8 +6,8 @@ AudioCaptcha.start({
     palmSize: [.07, .17], // leaves room in the picture for the hand to travel
     options: () => ({ dims: depth.checked ? 3 : 2 }),
     welcome: '소리가 움직이는 대로 손을 옮기는 방식이에요. 이어폰을 양쪽 귀에 껴 주세요. 먼저 손을 카메라에 맞출게요. 손을 펴서 얼굴 앞에 들어 주세요.',
-    explain: '이제 소리가 움직이는 대로 손을 천천히 옮겨 주세요. 중간에 소리가 두 번 끊겨요. ' +
-        '끊겨도 멈추지 말고, 소리가 이어진다고 생각하며 같은 빠르기로 계속 움직여 주세요.',
+    explain: '이제 소리가 움직이는 대로 손을 천천히 옮겨 주세요. 한 번에 한 방향으로만 움직이고, 항상 끝까지 간 다음 잠깐 쉬어요. ' +
+        '움직이는 도중에 소리가 두 번 끊겨요. 끊겨도 멈추지 말고 가던 방향으로 끝까지 가 주세요.',
     // Records how far this person reaches each way.
     async calibrate(tools) {
         const { say, playCue, holdStill, chime, center } = tools, { Told } = AudioCaptcha;

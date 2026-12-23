@@ -2,7 +2,6 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createMotion } = require('./motion.cjs');
 const { render, RATE } = require('./synth.cjs');
 const { calibrate, score } = require('./score.cjs');
 const { commitTimes } = require('./routes.cjs');
@@ -27,9 +26,9 @@ function bestLag(a, b, max) {
 test('every gap sits inside one steady stroke that is audible beforehand', () => {
     const random = sim.rng(1);
     for (let i = 0; i < 600; i++) {
-        const dims = 1 + i % 3, m = createMotion(dims, random);
+        const [mode, dims] = VARIANTS[i % 4], m = sim.makeMotion(mode, dims, random);
         assert.equal(m.gaps.length, 2);
-        assert.ok(m.duration < 20);
+        assert.ok(m.duration < 22);
         for (const [a, b] of m.gaps) {
             const speed = t => m.at(t + .1).map((v, d) => (v - m.at(t)[d]) / .1);
             const before = speed(a - .5);
@@ -81,13 +80,17 @@ for (const [mode, dims] of VARIANTS) test(`${mode} ${dims}D separates followers 
     const rate = (who, options) => {
         let passed = 0;
         for (let i = 0; i < n; i++) {
-            const m = createMotion(dims, random, { together: mode === 'mix' }), { reader } = calibrate(mode, dims, sim.calibration(mode, dims, random));
+            const m = sim.makeMotion(mode, dims, random), { reader } = calibrate(mode, dims, sim.calibration(mode, dims, random));
             passed += score(mode, m, reader, sim.record(mode, m, sim.followers[who](m, random), { random, ...options })).passed;
         }
         return passed / n;
     };
     assert.ok(rate('person') >= .85);
     assert.ok(rate('person', { fps: 10 }) >= .75, 'slow phone');
+    if (mode === 'space') { // people hear direction, not exact position
+        assert.ok(rate('direction') >= .85);
+        assert.ok(rate('directionFreeze') <= .15);
+    }
     assert.equal(rate('still'), 0);
     if (dims > 1) assert.ok(rate('oneAxis') <= .1, 'follows only one of the movements');
     for (const bot of ['freeze', 'sweep', 'replay']) assert.ok(rate(bot) <= .15, bot);

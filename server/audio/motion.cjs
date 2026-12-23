@@ -1,6 +1,6 @@
 // Random target motion for one attempt: D values in [0,1] over time.
 //   finger: [opening]            0 = fist, 1 = open hand
-//   space:  [x, y] or [x, y, nearness]
+//   space:  [x, y] or [x, y, nearness]   (createSpaceMotion)
 //   mix:    [x, opening]
 //
 // Each silent gap lies inside one long, constant-speed stroke, with at least
@@ -10,6 +10,7 @@
 
 const GAP = 1.7;
 const LEAD = [.8, 1.05];  // audible part of the stroke before the gap
+const SPACE_GAP = 1.8;
 const TAIL = .4;          // stroke left after the gap
 const SMOOTH = .24;       // corners are rounded over this window (seconds)
 
@@ -52,6 +53,11 @@ function createMotion(dims, random = Math.random, { together = false } = {}) {
     stroke();
     add(.7, knots.at(-1).p);
 
+    return tabulate(knots, gaps, dims);
+}
+
+// Straight lines between knots, corners rounded, looked up from a table.
+function tabulate(knots, gaps, dims) {
     const linear = t => {
         if (t <= 0) return knots[0].p;
         const i = knots.findIndex(k => k.t > t);
@@ -75,4 +81,38 @@ function createMotion(dims, random = Math.random, { together = false } = {}) {
     return { dims, gaps, duration, at };
 }
 
-module.exports = { createMotion };
+// Hand-position motion. A first real session (2026-12-23) showed that people
+// hear WHICH WAY a sound moves, not exactly where it is: a turn in the middle
+// was followed all the way to the edge and noticed about a second late. So the
+// sound moves along one axis at a time, slowly, always to an edge, and rests
+// there before the next move.
+function createSpaceMotion(dims, random = Math.random) {
+    const between = (a, b) => a + (b - a) * random();
+    const pick = list => list[Math.floor(list.length * random())];
+    const edge = high => high ? between(.94, 1) : between(0, .06);
+    const knots = [{ t: 0, p: Array(dims).fill(.5) }], gaps = [], used = [];
+    const add = (duration, point) => knots.push({ t: knots.at(-1).t + duration, p: point });
+    const rest = () => add(between(.6, .9), knots.at(-1).p);
+    const move = (axis, duration) => {
+        const p = [...knots.at(-1).p];
+        p[axis] = edge(used.includes(axis) ? p[axis] < .5 : random() < .5);
+        if (!used.includes(axis)) used.push(axis);
+        add(duration, p);
+    };
+    const stroke = () => {
+        const lead = between(1, 1.3), start = knots.at(-1).t + lead;
+        gaps.push([start, start + SPACE_GAP]);
+        move(pick(used), lead + SPACE_GAP + TAIL);
+        rest();
+    };
+    rest();
+    for (let i = 0; i < 2; i++) {
+        const fresh = [...Array(dims).keys()].filter(d => !used.includes(d));
+        move(pick(fresh), between(1.3, 1.6)); rest();
+        if (random() < .5) { move(pick(used), between(2.1, 2.6)); rest(); }
+        stroke();
+    }
+    return tabulate(knots, gaps, dims);
+}
+
+module.exports = { createMotion, createSpaceMotion };

@@ -156,8 +156,11 @@ function onResults(result) {
 }
 async function track(id) {
     const video = byId('camera');
+    let shown = -1;
     while (id === run) {
-        if (video.readyState >= 2) {
+        // Screens refresh faster than cameras: skip pictures already processed.
+        if (video.readyState >= 2 && video.currentTime !== shown) {
+            shown = video.currentTime;
             capturedAt = { wall: performance.now(), audio: ctx.currentTime };
             try { await tracker.send({ image: video }); }
             catch (error) { console.error(error); tracker = null; fatal?.(new Told('손 인식이 멈췄어요. 다시 시작해 주세요.')); return; }

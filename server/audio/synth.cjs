@@ -38,6 +38,9 @@ function controls(mode, point) {
 // Interaural delay in seconds, positive when the source is on the right.
 const itd = azimuth => HEAD_RADIUS / SOUND_SPEED * (azimuth + Math.sin(azimuth));
 // High-frequency gain at an ear, by angle between the ear and the source.
+// Extra level difference on top of the head model, which on its own leaves the
+// low harmonics equally loud in both ears and makes positions hard to tell apart.
+const FAR_EAR_DB = -10;
 const shadow = incidence => 1.05 + .95 * Math.cos(incidence * 180 / 150);
 
 function render(mode, valueAt, from, to) {
@@ -75,7 +78,8 @@ function render(mode, valueAt, from, to) {
             const x = (mono[k] || 0) * (1 - f) + (mono[k + 1] || 0) * f;
             low += lowpass * (x - low);
             const a = shadow(Math.PI / 2 - side * azimuth[i]);
-            out[i] = .5 * (a * x + (1 - a) * low);
+            const away = Math.max(0, -side * azimuth[i] / MAX_AZIMUTH);
+            out[i] = .5 * db(FAR_EAR_DB * away) * (a * x + (1 - a) * low);
         }
         return out;
     };
