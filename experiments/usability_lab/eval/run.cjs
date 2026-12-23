@@ -27,7 +27,7 @@ const SCENARIOS = {
     missed: { lag: 250, missFirstMotion: true }, stuck: { lag: 250, wrongFrom: 1 },
     lostShort: { lag: 250, loseOnMotion: 2, loseMs: 1000 }, lostLong: { lag: 250, loseOnMotion: 2, loseMs: 2600 },
     back: { lag: 250, backMs: 3000 }, expired: { lag: 250, fault: 'expired' }, submitDrop: { lag: 250, fault: 'submit' },
-    denied: { lag: 250, fault: 'denied' }, far: { lag: 250, far: true }, tremor: { lag: 700, tau: 450 }, still: { lag: 250, still: true },
+    stall: { lag: 250, fault: 'stall' }, denied: { lag: 250, fault: 'denied' }, far: { lag: 250, far: true }, tremor: { lag: 700, tau: 450 }, still: { lag: 250, still: true },
 };
 const port = 20000;
 process.setMaxListeners(0);
@@ -91,6 +91,11 @@ async function session(browser, variant, name, viewport, during) {
         await page.route('**/api/match', r => { if (++matches === 12) dead = true; return dead ? r.fulfill({ status: 404, json: { error: 'no_such_session' } }) : r.continue(); });
         await page.route('**/api/challenge', r => { dead = false; return r.continue(); });
     }
+    // One answer is lost for 9 s AFTER the server has processed the request.
+    if (p.fault === 'stall') await page.route('**/api/match', async r => {
+        if (++matches !== 6) return r.continue();
+        const reply = await r.fetch(); await sleep(9000); await r.fulfill({ response: reply }).catch(() => {});
+    });
     if (p.fault === 'submit') await page.route('**/api/submit', r => dropped++ ? r.continue() : r.abort());
     await page.addInitScript(`window.__persona=${JSON.stringify(p)};window.__clips=${JSON.stringify(clips)};`);
     await page.addInitScript(sim);

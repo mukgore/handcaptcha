@@ -19,6 +19,7 @@ module.exports = out => {
         ['동작을 놓친 뒤 스스로 복구', v => [!!R(v, 'missed').finished, R(v, 'missed').finished ? `${R(v, 'missed').seconds}초` : '못 끝냄']],
         ['막혔을 때 10초 안에 벗어날 방법 제시', v => { const x = R(v, 'stuck').helpAfter; return [x !== null && x !== undefined && x <= 12000, s(x)]; }],
         ['세션이 끊겨도 완료', v => [!!R(v, 'expired').finished, R(v, 'expired').deadEnd ? '갇힘' : `${R(v, 'expired').seconds}초`]],
+        ['응답 하나가 9초 늦어도 5초 안에 회복', v => { const a = R(v, 'stall'), n = R(v, 'normal'); return [!!a.finished && a.seconds - n.seconds <= 5, a.finished ? `+${(a.seconds - n.seconds).toFixed(1)}초` : '못 끝냄']; }],
         ['결과 전송이 끊겨도 완료', v => [!!R(v, 'submitDrop').finished, R(v, 'submitDrop').finished ? '복구' : '갇힘']],
         ['손이 멀면 알려줘서 시작함', v => [!!R(v, 'far').finished, R(v, 'far').finished ? '시작함' : '안내 없이 대기']],
         ['반응이 많이 느려도 통과', v => [!!R(v, 'tremor').passed, `점수 ${R(v, 'tremor').score}`]],

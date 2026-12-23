@@ -38,6 +38,7 @@ html[data-lab]{--text-secondary:#475569}
 [data-mode="matched"] .lab-badge::before{content:"✓ 맞음"}
 [data-mode="complete"] .lab-badge::before{content:"✓ 끝"}
 [data-mode="missing"] .lab-badge::before{content:"! 손 없음"}
+[data-mode="slow"] .lab-badge::before{content:"… 연결 중"}
 [data-mode="loading"] .lab-badge::before{content:"… 준비"}
 [data-mode="ready"] .lab-badge{background:#92400e}
 [data-mode="ready"] .lab-badge::before{content:"● 준비"}

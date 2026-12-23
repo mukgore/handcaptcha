@@ -20,7 +20,8 @@ const root = document.documentElement;
 root.dataset.lab = ['core', ...flags].join(' ');
 window.__lab = { flags: [...flags] };
 
-const LEAD_FIRST_MS = 900, LEAD_MS = 600, SLOW = .6, HELP_MS = 8000, REPLAY_MS = 6000, MAX_REPLAYS = 2, MISSING_GRACE_MS = 250, NET_FAILS = 6;
+const LEAD_FIRST_MS = 900, LEAD_MS = 600, SLOW = .6, HELP_MS = 8000, REPLAY_MS = 6000, MAX_REPLAYS = 2, MISSING_GRACE_MS = 250;
+const REPLY_LIMIT_MS = 2500, SLOW_NOTICE_MS = 1200, OFFLINE_MS = 9000;
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 
 document.querySelector('.header-badge').hidden = true;
@@ -37,6 +38,7 @@ const W = {
     loading: ['다음 동작을 준비하고 있어요', ''],
     complete: ['다 했어요. 결과를 확인하고 있어요', ''],
     help: ['손목 각도까지 영상과 맞춰 보세요', '손을 조금 뒤로 빼면 더 잘 보여요.'],
+    slow: ['연결이 느려요. 손은 그대로 두세요', '손동작이 틀린 것은 아니에요.'],
     again: ['괜찮아요, 다시 보여 드릴게요', '곧 움직여요.'],
 };
 let shown = null, shownKey = '', waitKind = 'first', helpAt = 0, helped = false;
@@ -70,7 +72,8 @@ setMotionStatus = state => {
     say(state);
 };
 clearFeedbackAttention = () => { baseClear(); shownKey = ''; };
-function newStage(kind) { waitKind = kind; helpAt = 0; helped = false; offer(false); }
+let stageAt = 0;
+function newStage(kind) { stageAt = performance.now(); waitKind = kind; helpAt = 0; helped = false; offer(false); }
 
 // ---------- pieces of UI ----------
 const changeButton = el('button', { type: 'button', className: 'btn btn-secondary', textContent: '다른 동작으로 바꾸기' });
@@ -103,6 +106,7 @@ showPreparation = text => {
 const baseShowChallenge = showChallenge;
 showChallenge = () => {
     baseShowChallenge();
+    stageAt = performance.now();
     byId('trialTitle').textContent = '영상 속 손을 그대로 따라 해 주세요';
 };
 
@@ -195,16 +199,24 @@ const baseSet = setMotionStatus;
 setMotionStatus = state => { if (state === 'missing' || (warned && state === 'waiting')) return; baseSet(state); };
 
 // ---------- the server can stop answering: never leave the page waiting ----------
-let netFails = 0;
+// A single late reply used to freeze the page even with a correct pose (seen in a real
+// session), so each question has a time limit and is asked again.
+let lastReply = 0;
 pollMatch = async userLm => {
     const now = performance.now();
     if (pollInFlight || now - lastPollAt < MATCH_POLL_INTERVAL_MS) return;
     lastPollAt = now; pollInFlight = true;
     const { signal } = operation;
     try {
-        const { status, body } = await api('/api/match', { sessionId, kfIdx, lm: userLm });
+        const notice = setTimeout(() => { if (!signal.aborted && !warned) say('slow'); }, SLOW_NOTICE_MS);
+        let status, body;
+        try {
+            const r = await fetch('/api/match', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sessionId, kfIdx, lm: userLm }), signal: AbortSignal.timeout(REPLY_LIMIT_MS) });
+            status = r.status; body = await r.json();
+        } finally { clearTimeout(notice); }
         if (signal.aborted) return;
-        netFails = 0;
+        lastReply = performance.now();
         if (status === 429) {
             if (body.reason === 'attempt_cap') freshChallenge('이 동작은 인식이 어려웠어요. 새 동작으로 바꿨어요.');
             return;
@@ -218,8 +230,7 @@ pollMatch = async userLm => {
             else onTransitionMatched(kfIdx, body.next, body.done);
         }
     } catch {
-        if (!signal.aborted && ++netFails >= NET_FAILS) {
-            netFails = 0;
+        if (!signal.aborted && performance.now() - Math.max(lastReply, stageAt) > OFFLINE_MS) {
             reportFailure('network', '인터넷 연결이 끊겼어요. 연결을 확인한 뒤 다시 시도해 주세요.');
         }
     } finally { pollInFlight = false; }

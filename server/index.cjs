@@ -246,6 +246,13 @@ async function handleMatch(req, res) {
     // The client's own kfIdx is advisory/for-logging only -- the server is
     // the sole authority on which stage is "current" (serial reveal).
     const idx = session.currentIdx;
+    // The client gave up waiting for the reply that advanced it and is asking about
+    // the stage it already cleared: repeat that reply. Reveals nothing new, answers
+    // no pose question, changes no state.
+    if (idx > 0 && body.kfIdx === idx - 1) {
+        const done = idx >= session.keyframes.length;
+        return sendJson(res, 200, { matched: true, advanced: true, done, next: done ? null : publicDescriptor(session.keyframes[idx], idx) });
+    }
     const attempt = sessionsStore.noteMatchAttempt(session, idx);
     if (!attempt.ok) return sendJson(res, 429, { matched: false, limited: true, reason: attempt.reason });
 
