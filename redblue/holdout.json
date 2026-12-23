@@ -1,0 +1,17 @@
+{
+  "status": "제안. 사용자 확정 전",
+  "dev_motions": {
+    "recorded": ["custom01", "custom02", "custom04", "custom05", "custom06", "custom07"],
+    "generated": ["soft-curl", "index-led", "outside-led"]
+  },
+  "holdout_motions": {
+    "recorded": ["custom03", "custom08"],
+    "generated": ["open-and-close"],
+    "sha256": {"custom03.mp4": "39f53726c102332278522f7f08bc688c01e35dae1dbe6d5938a038dbc2ed956e", "custom08.mp4": "0f2a17b6a979e0141ca782a483724b57fb2b84647390b1c98dcf453baf68c6ef"}
+  },
+  "holdout_attack": {
+    "id": "learned_pixel_regression",
+    "description": "가린 영상의 픽셀에서 21개 관절을 바로 예측하도록 학습한 회귀기",
+    "source": "mukgore/codex work/ui-usability-20261118 analysis/occluded_pose_benchmark.py"
+  }
+}
