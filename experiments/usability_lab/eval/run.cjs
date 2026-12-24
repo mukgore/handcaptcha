@@ -189,7 +189,7 @@ function measure(r) {
     m.beeps = r.rec.beeps;
     const live = events.filter(e => e.name === 'live');
     m.live = { total: live.length, same: live.filter(e => e.same).length, rush: Math.max(0, ...live.map(e => live.filter(o => o.t >= e.t && o.t < e.t + 3000).length)) };
-    if (r.name === 'jump') { const i = samples.findIndex(s => /한 손만/.test(text(s))), end = samples.findIndex((s, k) => k > i && !/한 손만/.test(text(s))); m.jumpHelp = i < 0 || end < 0 ? null : samples[end].t - samples[i].t; // samples are taken only when the screen changes }
+    if (r.name === 'jump') { const i = samples.findIndex(s => /한 손만/.test(text(s))), end = samples.findIndex((s, k) => k > i && !/한 손만/.test(text(s))); m.jumpHelp = i < 0 || end < 0 ? null : samples[end].t - samples[i].t; }
     m.resultText = samples.filter(s => s.active === 'screenResult').at(-1)?.texts.map(t => t.s);
     return m;
 }
