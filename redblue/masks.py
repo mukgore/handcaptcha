@@ -33,7 +33,8 @@ def wrap(a):
 
 def sectors(clip):
     """문제마다 비밀 난수로 손끝 2개를 고르고, 지나는 각도 범위 + 12px 를 덮는다."""
-    order = ["soft-curl", "index-led", "outside-led", "open-and-close"].index(clip["name"])
+    order = ["soft-curl", "index-led", "outside-led", "open-and-close",
+             "index-middle", "ring-pinky", "index-middle-ring", "middle-ring-pinky"].index(clip["name"])
     rng = np.random.default_rng([20261223, order, clip["seed"]])
     out = []
     for t in rng.choice(TIPS, 2, replace=False):

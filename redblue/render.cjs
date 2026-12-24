@@ -1,11 +1,12 @@
 'use strict';
 // 개발 동작을 가림 없이 렌더링한다. 가림은 round1.py가 덧씌운다.
-// node redblue/render.cjs <새 출력 폴더> <작업자> <작업자 수> [calib]
+// node redblue/render.cjs <새 출력 폴더> <작업자> <작업자 수> [calib|full] [big]
 // calib: 어긋남 보정용 참조 동작(시드 101-105)의 키프레임만
 const fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
-const { generate } = require('./gen.cjs');
-const DEV = require('./holdout.json').dev_motions.generated;
+const BIG = process.argv[6] === 'big'; // 큰 동작(gen_big.cjs)
+const { generate } = require(BIG ? './gen_big.cjs' : './gen.cjs');
+const DEV = BIG ? require('./holdout_big.json').dev_motions : require('./holdout.json').dev_motions.generated;
 (async () => {
   const [out, w, n] = [process.argv[2], +process.argv[3], +process.argv[4]];
   const calib = process.argv[5] === 'calib', first = calib ? 101 : 1, count = calib ? 5 : 20;

@@ -1,0 +1,15 @@
+{
+  "status": "제안, 사용자 확정 대기",
+  "dev_motions": [
+    "index-middle",
+    "index-middle-ring",
+    "middle-ring-pinky"
+  ],
+  "holdout_motion": "ring-pinky",
+  "holdout_rule": "sha256('handcaptcha big motion holdout 2026-12-24') 앞 8자리 % 4",
+  "seeds": {
+    "dev": "패턴마다 1-20",
+    "reference": "패턴마다 101-140",
+    "holdout": "1001-1060"
+  }
+}
