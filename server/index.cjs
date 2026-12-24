@@ -101,7 +101,7 @@ function buildStaticAllowList() {
     // design" status as the pool's .mp4 files, just not per-session data.
     allow.set('/assets/intro-illustration.png', path.join(REPO_ROOT, 'experiments', 'first-use', 'intro-illustration.png'));
     for (const clip of clips.values()) {
-        allow.set('/video/' + clip.videoFile, path.join(REPO_ROOT, clip.videoFile));
+        allow.set('/video/' + clip.videoFile, path.join(REPO_ROOT, 'videos_occlusion_b', clip.videoFile)); // 손끝 추가 가림(B안)을 구워 넣은 사본
     }
     return allow;
 }

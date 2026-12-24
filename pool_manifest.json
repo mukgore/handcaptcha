@@ -20,15 +20,6 @@
       "fps": 30.00075632158794
     },
     {
-      "clip_id": "custom03",
-      "label": "엄지와검지",
-      "handedness": "Right",
-      "video_file": "custom03.mp4",
-      "landmarks_file": "custom03_landmarks.json",
-      "n_frames": 108,
-      "fps": 30.000740759031086
-    },
-    {
       "clip_id": "custom04",
       "label": "엄지와중지",
       "handedness": "Right",
@@ -63,15 +54,6 @@
       "landmarks_file": "custom07_landmarks.json",
       "n_frames": 106,
       "fps": 30.0007547359682
-    },
-    {
-      "clip_id": "custom08",
-      "label": "엄지검지옆붙이기",
-      "handedness": "Right",
-      "video_file": "custom08.mp4",
-      "landmarks_file": "custom08_landmarks.json",
-      "n_frames": 111,
-      "fps": 30.000810832725207
     }
   ]
 }
