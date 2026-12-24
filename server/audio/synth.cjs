@@ -43,7 +43,8 @@ const itd = azimuth => HEAD_RADIUS / SOUND_SPEED * (azimuth + Math.sin(azimuth))
 const FAR_EAR_DB = -10;
 const shadow = incidence => 1.05 + .95 * Math.cos(incidence * 180 / 150);
 
-function render(mode, valueAt, from, to) {
+// noiseUntil (finger only): fill the gap after this part with noise up to then.
+function render(mode, valueAt, from, to, { noiseUntil = 0, quiet = false } = {}) {
     const n = Math.round((to - from) * RATE);
     const mono = new Float32Array(n), azimuth = new Float32Array(n);
     let phase = 0, noise = 0;
@@ -66,7 +67,10 @@ function render(mode, valueAt, from, to) {
             azimuth[start + i] = mix('azimuth');
         }
     }
-    if (mode === 'finger') return wav([mono]);
+    if (mode === 'finger') {
+        if (quiet) mono.forEach((v, i) => { mono[i] = v * TONE_UNDER_NOISE; });
+        return wav([noiseUntil ? coverWithNoise(mono, noiseUntil - to) : mono]);
+    }
 
     const lowpass = 1 - Math.exp(-2 * SOUND_SPEED / HEAD_RADIUS / RATE);
     const ear = side => { // side: +1 right, -1 left
@@ -84,6 +88,36 @@ function render(mode, valueAt, from, to) {
         return out;
     };
     return wav([ear(-1), ear(1)]);
+}
+
+// A tone seems to carry on behind a noise only if the noise could really have
+// hidden it and leaves no hole at the edges. So the noise is pink (equal power
+// per octave, like hearing) with less at the bottom, where the tone is softer,
+// and nothing wasted above its harmonics; the tone is turned down to sit below it, and the
+// noise overlaps the end of this tone and the start of the next.
+const NOISE_RMS = .28, TONE_UNDER_NOISE = db(-16), OVERLAP = .05;
+function coverWithNoise(mono, gap) {
+    const start = mono.length - Math.round(OVERLAP * RATE), n = Math.round((gap + 2 * OVERLAP) * RATE);
+    const noise = pinkNoise(n), ramp = .01 * RATE;
+    const out = new Float32Array(start + n);
+    mono.forEach((v, i) => { out[i] = v; });
+    noise.forEach((v, i) => { out[start + i] += v * Math.min(1, i / ramp, (n - i) / ramp); });
+    return out;
+}
+function pinkNoise(n) {
+    const out = new Float32Array(n), b = [0, 0, 0];
+    let slow = 0, smooth = 0, power = 0;
+    const highpass = 1 - Math.exp(-2 * Math.PI * 400 / RATE), lowpass = 1 - Math.exp(-2 * Math.PI * 5000 / RATE);
+    for (let i = 0; i < n; i++) {
+        const w = Math.random() * 2 - 1; // Kellet's pink filter, then 400-5000 Hz
+        b[0] = .99765 * b[0] + w * .0990460; b[1] = .96300 * b[1] + w * .2965164; b[2] = .57000 * b[2] + w * 1.0526913;
+        const pink = b[0] + b[1] + b[2] + w * .1848;
+        slow += highpass * (pink - slow);
+        smooth += lowpass * (pink - slow - smooth);
+        out[i] = smooth; power += out[i] ** 2;
+    }
+    const scale = NOISE_RMS / Math.sqrt(power / n);
+    return out.map(v => v * scale);
 }
 
 function wav(channels) {
@@ -115,4 +149,4 @@ function cue(name) {
     return cache.get(name);
 }
 
-module.exports = { RATE, render, cue };
+module.exports = { RATE, TONE_UNDER_NOISE, render, cue };

@@ -32,7 +32,8 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
 
     function renderPart(s, k) {
         const { motion } = s, { gaps } = motion;
-        return render(s.mode, motion.at, k ? gaps[k - 1][1] : 0, k === gaps.length ? motion.duration : gaps[k][0]).toString('base64');
+        return render(s.mode, motion.at, k ? gaps[k - 1][1] : 0, k === gaps.length ? motion.duration : gaps[k][0],
+            { noiseUntil: s.gap === 'noise' && k < gaps.length ? gaps[k][1] : 0, quiet: s.gap === 'noise' }).toString('base64');
     }
     function issuePart(s) {
         const { motion, part: k } = s, { gaps } = motion, last = k === gaps.length;
@@ -57,7 +58,9 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         sweep();
         if (sessions.size >= MAX_SESSIONS) return sendJson(res, 503, { error: 'busy' });
         const sessionId = crypto.randomBytes(16).toString('hex');
-        const s = { mode, reader, motion: mode === 'space' ? createSpaceMotion(dims) : createMotion(dims, Math.random, { together: mode === 'mix' }), part: 0, committed: 0, frames: [],
+        // Comparison condition for CAPTCHA 1: cover the gaps with noise.
+        const gap = mode === 'finger' && body.gap === 'noise' ? 'noise' : 'silence';
+        const s = { mode, gap, reader, motion: mode === 'space' ? createSpaceMotion(dims) : createMotion(dims, Math.random, { together: mode === 'mix' }), part: 0, committed: 0, frames: [],
             source: typeof body.source === 'string' ? body.source.slice(0, 64) : 'unknown',
             expires: Date.now() + TTL_MS };
         sessions.set(sessionId, s);
@@ -94,7 +97,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
             const target = [];
             for (let t = 0; t <= s.motion.duration; t += .05) target.push(s.motion.at(t));
             fs.writeFileSync(path.join(collectDir, `audio-${body.sessionId}.json`), JSON.stringify({
-                source: s.source, mode: s.mode, dims: s.motion.dims, loggedAt: Date.now(), result,
+                source: s.source, mode: s.mode, gap: s.gap, dims: s.motion.dims, loggedAt: Date.now(), result,
                 gaps: s.motion.gaps, targetStepSec: .05, target, frames: s.frames }));
             const { passed, reason, ...scores } = result;
             return sendJson(res, 200, { done: true, logged: true, scores, ...extra });

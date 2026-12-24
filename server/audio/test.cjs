@@ -64,6 +64,31 @@ test('a sound on the right reaches the right ear first and louder', () => {
     }
 });
 
+test('the noise is loud enough to hide every harmonic of the tone', () => {
+    const { TONE_UNDER_NOISE } = require('./synth.cjs');
+    // Power in the third-octave band around f, roughly one auditory filter.
+    const band = (x, f) => { let sum = 0; const n = 12000, step = RATE / n;
+        for (let g = Math.ceil(f / 1.122 / step) * step; g <= f * 1.122; g += step) {
+            let re = 0, im = 0;
+            for (let i = 0; i < n; i++) { const p = 2 * Math.PI * g * i / RATE; re += x[i] * Math.cos(p); im += x[i] * Math.sin(p); }
+            sum += (re * re + im * im) / (n * n) * 2;
+        }
+        return sum; };
+    for (const v of [0, .5, 1]) {
+        const f = 196 * 2 ** (2 * v);
+        const tone = samples(render('finger', () => [v], 0, 1, { quiet: true })).slice(3000, 15000);
+        const all = samples(render('finger', () => [v], 0, 1, { quiet: true, noiseUntil: 2.7 }));
+        assert.ok(Math.abs(all.length / RATE - 2.75) < .01, 'reaches past the end of the gap');
+        const noise = all.slice(28000, 40000);
+        const margins = [1, 2, 3, 4, 5, 6].map(h => 10 * Math.log10(band(noise, f * h) / band(tone, f * h)));
+        console.log(`opening ${v}: noise above each harmonic of ${Math.round(f)} Hz by ${margins.map(m => m.toFixed(1))} dB`);
+        assert.ok(Math.min(...margins) > 4);
+        assert.ok(Math.max(...noise.map(Math.abs)) <= 32767);
+        assert.ok(rms(all.slice(22900, 23500)) > .5 * rms(noise), 'no hole where the tone ends');
+    }
+    assert.ok(Math.abs(TONE_UNDER_NOISE - .158) < .001, 'finger.js cueGain matches');
+});
+
 test('calibration refuses a hand that never moves and swapped sides', () => {
     const still = sim.calibration('finger', 1).open;
     assert.equal(calibrate('finger', 1, { open: still, fist: still }).error, 'calibration_too_small');

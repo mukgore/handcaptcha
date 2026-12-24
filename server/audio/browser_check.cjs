@@ -75,7 +75,7 @@ async function main() {
     const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream',
         '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
     const shapes = Array.from({ length: 101 }, (_, i) => sim.handShape(i / 100));
-    const run = async (mode, freeze) => {
+    const run = async (mode, freeze, gap = '') => {
         const context = await browser.newContext({ permissions: ['camera'] });
         const page = await context.newPage(), errors = [];
         page.on('pageerror', e => errors.push(e.message));
@@ -84,7 +84,7 @@ async function main() {
             return { gaps: motion.gaps, table: Array.from({ length: Math.ceil(motion.duration * 50) }, (_, i) => motion.at(i / 50)) };
         });
         await page.addInitScript(install, { shapes, mode, freeze });
-        await page.goto(`${base}/audio-${mode}/`);
+        await page.goto(`${base}/audio-${mode}/${gap && '?gap=' + gap}`);
         await page.keyboard.press('Tab'); // no mouse: reach the button like a keyboard user
         if (mode === 'space') await page.keyboard.press('Tab');
         await page.keyboard.press('Enter');
@@ -99,6 +99,7 @@ async function main() {
         assert.equal(data.outcome, freeze ? 'failed' : 'passed');
         assert.ok(good.length > 100 && good.every(f => f.image.length === 21 && f.world.length === 21 && f.evaluation.value));
         assert.ok(good.some(f => f.evaluation.section === 'gap') && scoring.target.length > 400 && Object.keys(calibration).length >= 2);
+        if (gap) assert.equal(data.options.gap, gap);
         assert.ok(!text.includes('token') && data.guidance.length > 3);
         console.log(file.suggestedFilename(), Math.round(text.length / 1024) + ' KB', frames.length + ' frames');
         if (process.env.SHOT && !freeze) { await page.screenshot({ path: `${process.env.SHOT}/${mode}-end.png` }); await file.saveAs(`${process.env.SHOT}/${mode}.json`); }
@@ -106,12 +107,12 @@ async function main() {
         await context.close();
         assert.deepEqual(errors, []);
         assert.ok(said.includes('손을 오른쪽으로 조금 옮겨 주세요.'), 'guided a badly placed hand');
-        console.log(mode, freeze ? 'stops in gaps:' : 'follows:', JSON.stringify({ ...result, token: result.token && '...' }));
+        console.log(mode, gap, freeze ? 'stops in gaps:' : 'follows:', JSON.stringify({ ...result, token: result.token && '...' }));
         return result;
     };
     try {
         const modes = ['finger', 'space', 'mix'];
-        const [follow, freeze] = await Promise.all([false, true].map(f => Promise.all(modes.map(m => run(m, f)))));
+        const [follow, freeze] = await Promise.all([false, true].map(f => Promise.all([...modes.map(m => run(m, f)), run('finger', f, 'noise')])));
         assert.ok(follow.every(r => r.passed && r.token));
         assert.ok(freeze.every(r => !r.passed && !r.token));
         console.log('BROWSER CHECK PASSED');

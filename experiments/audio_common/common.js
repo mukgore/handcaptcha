@@ -79,13 +79,15 @@ async function playCue(name) {
         if (!response.ok) throw new Error('cue ' + response.status);
         cues.set(name, await ctx.decodeAudioData(await response.arrayBuffer()));
     }
-    play(cues.get(name), ctx.currentTime);
+    play(cues.get(name), ctx.currentTime, page.cueGain);
 }
 let sources = new Set();
-function play(buffer, when) {
+function play(buffer, when, volume = 1) {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(ctx.destination);
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    source.connect(gain).connect(ctx.destination);
     // If the network was slow, join in at the right place instead of shifting time.
     const late = Math.max(0, ctx.currentTime + .01 - when);
     if (late < buffer.duration) {
@@ -293,6 +295,8 @@ async function trial(calibration) {
     };
     try {
         for (;;) {
+            // Above zero, the start of this sound was lost to a slow network.
+            const lateMs = Math.max(0, Math.round((ctx.currentTime - zero - part.startAt) * 1000));
             play(buffer, zero + part.startAt);
             while (ctx.currentTime - zero < part.commitAt) {
                 await sleep(15); alive(id);
@@ -304,7 +308,7 @@ async function trial(calibration) {
             const reply = await post('next', { sessionId: body.sessionId, index: part.index, frames: sent });
             alive(id);
             entry.parts.push({ index: part.index, soundStartSec: round(part.startAt), commitSec: round(part.commitAt),
-                framesSent: sent.length, replyMs: Math.round(performance.now() - sentAt) });
+                framesSent: sent.length, lateMs, replyMs: Math.round(performance.now() - sentAt) });
             if (!reply.ok) return entry.result = { passed: false, reason: reply.body.error };
             if (reply.body.done) {
                 // The token is a credential, so it stays out of the file.
@@ -377,7 +381,7 @@ async function attempts(id) {
         if (result.logged) { chime(); return say('기록했어요. 참여해 주셔서 고맙습니다.'); }
         if (result.passed) { chime(); return say('확인됐어요. 인증을 마쳤습니다.'); }
         if (/^calibration/.test(result.reason)) calibration = null;
-        const why = WHY[result.reason] || '이번에는 확인하지 못했어요.';
+        const why = (page.why ?? (text => text))(WHY[result.reason] || '이번에는 확인하지 못했어요.');
         if (attempt++ < MAX_ATTEMPTS) await say(why + ' 새로운 소리로 다시 해 볼게요.');
         else throw new Told(why + ' 다시 하려면 시작 버튼을 눌러 주세요.');
     }

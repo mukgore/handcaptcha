@@ -11,6 +11,10 @@
 
 위아래를 음높이로 나타낸 이유는, 귀 모양이 사람마다 달라 일반적인 서라운드 음향으로는 높이를 구분하기 어렵기 때문입니다. 3번에서는 음높이가 손가락을 뜻하므로 위아래 움직임을 넣지 않았습니다. 3번은 두 동작 가운데 나쁜 쪽을 기준과 비교하므로 한 동작만 따라 해서는 통과하지 못합니다.
 
+### 1번의 잡음 버전 (`/audio-finger/?gap=noise`)
+
+끊긴 구간을 침묵 대신 분홍 잡음으로 덮는 비교 조건이다. 청각 연속성 착각(시각의 amodal completion에 대응한다고 보는 현상)은 잡음으로 덮을 때만 일어나고 침묵에서는 일어나지 않는다. 궤적 생성, 끊긴 길이(1.7초), 채점은 침묵 버전과 같다. 잡음이 음을 실제로 가릴 수 있도록 음을 16dB 낮추고, 잡음을 앞뒤 음과 0.05초씩 겹친다. 그래서 음의 크기는 두 조건이 다르다. 결과 파일의 `options.gap`이 조건을 나타낸다. 1.7초가 착각이 유지되기에 너무 긴지는 확인되지 않았다.
+
 ## 실행
 
 ```
@@ -50,7 +54,7 @@ node server/audio/browser_check.cjs    # 모든 페이지를 브라우저에서 
 끝나거나 멈추면 **결과 데이터 받기** 버튼이 나온다. 파일은 브라우저에서 만들어 그 기기에만 저장되며 카메라 영상과 인증 토큰은 들어 있지 않다.
 
 - 최상위: `captcha`, `options`, `outcome`(passed/failed/logged/stopped/error), 시작·종료 시각, `device`(브라우저, 카메라, 소리 지연), `guidance`(나온 음성 안내와 시각)
-- `attempts[]`: 시도별 `result`(점수·실패 이유·지연), `calibration`(보정 때의 손 좌표), `parts`(구간별 전송·응답 시간)
+- `attempts[]`: 시도별 `result`(점수·실패 이유·지연), `calibration`(보정 때의 손 좌표), `parts`(구간별 전송·응답 시간, 늦게 도착해 잘린 시간 `lateMs`)
 - `attempts[].scoring`: 통과 기준, 끊긴 구간 `gapsSec`, 0.02초 간격의 목표 동작 `target`
 - `attempts[].frames[]`: `t`(소리 시작 기준 초), `detected`, `image`(MediaPipe 화면 좌표 21점 원본), `world`(3D 좌표 21점, m), `handedness`
 - `frames[].evaluation`: `section`(sound/gap/before/after), 그때의 `target`, 보정된 손의 값 `value`, 개인차를 맞춘 값 `fitted`, 채점에 쓰였는지 `scored`, 1번과 3번은 `jointAnglesDeg` 12개. 지연을 뺀 시각의 목표와 비교한 값이다.
