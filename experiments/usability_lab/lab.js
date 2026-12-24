@@ -242,8 +242,22 @@ function advise(message) {
 // near that limit flips the status many times a second.
 const TILTED = '손바닥이 카메라를 똑바로 보게 해 주세요.', TILT_AFTER_MS = 1200;
 let readySince = null, readyLast = 0;
+// Losing the hand always means a new challenge (the selector must not accept a swapped hand).
+// From the second loss on, say what to change and leave time to read it before starting again.
+const LOST_AGAIN = '한 손만 보이게 하고 조금 뒤로 물러나 주세요.', LOST_READ_MS = 3000;
+let losses = 0, readUntil = 0;
+const baseRestartForHand = restartForHand;
+restartForHand = () => {
+    // Before the task starts nothing is lost, so it does not count.
+    const performed = trial.dataset.stage === 'perform';
+    if (performed) losses++;
+    if (!performed || losses < 2) return baseRestartForHand();
+    freshChallenge(LOST_AGAIN);
+    readUntil = performance.now() + LOST_READ_MS;
+};
 const basePalm = observePalm;
 observePalm = (selection, handedness, at) => {
+    if (performance.now() < readUntil) return;
     basePalm(selection, handedness, at);
     const line = byId('trialStatus');
     if (phase !== 'preparing') { readySince = null; adviceBase = null; return; }
@@ -339,6 +353,7 @@ renderResult = result => {
     baseRender(result);
     if (result.logged) return;
     byId('resultTitle').textContent = result.passed ? '확인됐어요' : '한 번 더 해 주세요';
+    losses = 0;
     if (result.passed) { verdictText('pass', '손동작 확인을 마쳤어요.'); restart.textContent = '처음부터 다시 해보기'; }
     else {
         const rate = result.detection.detectedFrames / result.detection.totalFrames;

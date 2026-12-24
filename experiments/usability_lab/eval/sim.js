@@ -11,6 +11,15 @@
   if (osc) OscillatorNode.prototype.start = function (...a) { S.beeps++; ev('beep'); return osc.apply(this, a); };
   navigator.vibrate = p => { S.vibrations++; return true; };
 
+  // What a screen reader is asked to announce: every change inside a visible live region.
+  addEventListener('DOMContentLoaded', () => document.querySelectorAll('[role=status],[aria-live]').forEach(n => {
+    let last = n.textContent.trim();
+    new MutationObserver(() => {
+      const now = n.textContent.trim(), same = now === last; last = now;
+      if (now && n.offsetWidth) ev('live', { text: now, same });
+    }).observe(n, { childList: true, characterData: true, subtree: true });
+  }));
+
   const el = id => document.getElementById(id);
   const seen = [];                      // what the participant saw, by time
   const frameOf = v => {
@@ -84,6 +93,7 @@
       if (lm && P.backMs && !back && !S.turned) { S.turned = 1; ev('turned_palm'); }
       // Raw (unmirrored) right hand: the clips show the mirror view, so flip x. A back-of-hand is the other flip.
       const pts = rec ? lm?.map(p => ({ x: turn ? 1 - p[0] : p[0], y: p[1], z: p[2] })) : lm?.map(p => ({ x: !!back !== !!P.left ? p[0] : 1 - p[0], y: p[1], z: 0 }));
+      if (pts && P.jump && wasPlaying && plays % 2 === 0) pts.forEach(p => { p.x = p.x * .4 + (p.x > .5 ? 0 : .6); p.y = p.y * .4; }); // the tracker leaps elsewhere, on every try
       const hands = pts ? [pts] : [], labels = pts ? [{ label: P.left ? 'Right' : 'Left', score: .98 }] : [];
       if (pts && P.second) { // a smaller hand of someone else, at the other side
         const q = CLIPS['custom01.mp4'].frames[0];

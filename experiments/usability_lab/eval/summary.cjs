@@ -26,6 +26,7 @@ module.exports = out => {
         ['어느 손을 따라가는지 화면에 표시', v => [R(v, 'second').extra?.mark === true, R(v, 'second').extra?.mark ? '표시됨' : '표시 없음']],
         ['도중에 휴대폰을 돌려도 완료', v => { const r = R(v, 'rotate'), q = r.extra?.rotated?.view; return [!!r.finished && q && Math.min(q.target, q.camera, q.guidance) >= .98, r.finished ? `보이는 비율 ${Math.min(q.target, q.camera, q.guidance)}` : '못 끝냄']; }],
         ['키보드만으로 시작하고 결과에서 이어감', v => { const x = R(v, 'normal').extra; return [x?.tabbed && x?.focus === 'BUTTON', `${x?.focus === 'BUTTON' ? '가능' : '초점 잃음'}`]; }],
+        ['손을 계속 놓치면 방법을 알려 줌', v => { const x = R(v, 'jump').jumpHelp; return [x >= 2500 && !!R(v, 'jump').finished, x == null ? '없음' : `${s(x)} / 필요 2.5초`]; }],
         ['결과 전송이 끊겨도 완료', v => [!!R(v, 'submitDrop').finished, R(v, 'submitDrop').finished ? '복구' : '갇힘']],
         ['손이 멀면 알려줘서 시작함', v => [!!R(v, 'far').finished, R(v, 'far').finished ? '시작함' : '안내 없이 대기']],
         ['반응이 많이 느려도 통과', v => [!!R(v, 'tremor').passed, `점수 ${R(v, 'tremor').score}`]],

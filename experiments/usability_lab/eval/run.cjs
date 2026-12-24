@@ -29,6 +29,7 @@ const SCENARIOS = {
     lostShort: { lag: 250, loseOnMotion: 2, loseMs: 1000 }, lostLong: { lag: 250, loseOnMotion: 2, loseMs: 2600 },
     back: { lag: 250, backMs: 3000 }, expired: { lag: 250, fault: 'expired' }, submitDrop: { lag: 250, fault: 'submit' },
     slowModel: { lag: 250, modelMs: 7000 }, slowServer: { lag: 250, fault: 'slowServer' }, second: { lag: 250, second: true }, rotate: { lag: 250, rotate: true, view: 'phone' },
+    jump: { lag: 250, jump: true },
     stall: { lag: 250, fault: 'stall' }, denied: { lag: 250, fault: 'denied' }, far: { lag: 250, far: true }, tremor: { lag: 700, tau: 450 }, still: { lag: 250, still: true },
 };
 const port = 20000;
@@ -186,6 +187,9 @@ function measure(r) {
     if (r.name === 'slowModel') m.waitNotice = after(samples.find(s => s.active === 'screenTrial')?.t ?? 0, s => /(준비하고 있|오래 걸|기다려)/.test(text(s)) && !/손바닥을 보여주면 곧/.test(text(s)));
     if (r.name === 'slowServer') m.waitNotice = after(at('hand_shown'), s => /(기다려|느려|오래 걸)/.test(text(s)));
     m.beeps = r.rec.beeps;
+    const live = events.filter(e => e.name === 'live');
+    m.live = { total: live.length, same: live.filter(e => e.same).length, rush: Math.max(0, ...live.map(e => live.filter(o => o.t >= e.t && o.t < e.t + 3000).length)) };
+    if (r.name === 'jump') { const i = samples.findIndex(s => /한 손만/.test(text(s))), end = samples.findIndex((s, k) => k > i && !/한 손만/.test(text(s))); m.jumpHelp = i < 0 || end < 0 ? null : samples[end].t - samples[i].t; // samples are taken only when the screen changes }
     m.resultText = samples.filter(s => s.active === 'screenResult').at(-1)?.texts.map(t => t.s);
     return m;
 }
