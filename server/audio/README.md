@@ -59,7 +59,7 @@ node server/audio/browser_check.cjs    # 모든 페이지를 브라우저에서 
 - `attempts[].frames[]`: `t`(소리 시작 기준 초), `detected`, `image`(MediaPipe 화면 좌표 21점 원본), `world`(3D 좌표 21점, m), `handedness`
 - `frames[].evaluation`: `section`(sound/gap/before/after), 그때의 `target`, 보정된 손의 값 `value`, 개인차를 맞춘 값 `fitted`, 채점에 쓰였는지 `scored`, 1번과 3번은 `jointAnglesDeg` 12개. 지연을 뺀 시각의 목표와 비교한 값이다.
 
-목표 동작(`scoring`, `evaluation`)은 채점이 끝난 뒤에만 나온다. `serve.cjs`에서는 항상, `index.cjs`에서는 `AUDIO_EXPORT=1` 또는 `COLLECT_ONLY=1`일 때만 포함된다. 봇 학습 자료가 될 수 있으므로 실제 서비스에서는 끈다.
+목표 동작(`scoring`, `evaluation`)은 채점이 끝난 뒤에만 나온다. `serve.cjs`에서는 기본으로, `index.cjs`에서는 `AUDIO_EXPORT=1` 또는 `COLLECT_ONLY=1`일 때만 포함된다. 봇 학습 자료가 될 수 있으므로 실제 서비스에서는 끈다. `AUDIO_EXPORT=0 node server/audio/serve.cjs`는 공격 시험용으로, 클라이언트에는 통과 여부와 실패 이유만 보내고 점수는 서버 로그(`[attempt]`)에 남긴다.
 
 ## 한계
 

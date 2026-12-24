@@ -6,7 +6,7 @@ const { render, RATE } = require('./synth.cjs');
 const { calibrate, score } = require('./score.cjs');
 const { commitTimes } = require('./routes.cjs');
 const sim = require('./simulate.cjs');
-const { server, audio } = require('./serve.cjs');
+const { server, audio, exportReport } = require('./serve.cjs');
 
 const VARIANTS = [['finger', 1], ['space', 2], ['space', 3], ['mix', 2]];
 const samples = (wav, channel = 0, channels = 1) =>
@@ -161,6 +161,10 @@ test('the server reveals sound part by part and keeps the CAPTCHAs apart', async
         attempt('finger', 1, 'extrapolate'), attempt('space', 2, 'extrapolate'), attempt('space', 3, 'extrapolate'), attempt('mix', 2, 'extrapolate'), attempt('finger', 1, 'still'), attempt('mix', 2, 'oneAxis'),
         rejected('finger', 'finger', 0), rejected('finger', 'space', 0), rejected('space', 'space', 1), rejected('mix', 'space', 0),
     ]);
+    for (const r of results.slice(0, 6)) {
+        if (exportReport) assert.ok(r.report.target.length && 'score' in r);
+        else assert.deepEqual(Object.keys(r).filter(k => !['done', 'passed', 'reason', 'token'].includes(k)), [], 'no answers or scores leak');
+    }
     for (const r of results.slice(0, 4)) { assert.ok(r.passed, JSON.stringify(r)); assert.ok(r.token); }
     for (const r of results.slice(4, 6)) { assert.equal(r.passed, false); assert.equal(r.token, undefined); }
     assert.deepEqual(results.slice(6), ['too_early', 'no_such_session', 'wrong_part', 'no_such_session']);

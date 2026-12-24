@@ -25,7 +25,7 @@ const TTL_MS = 2 * 60 * 1000, MAX_SESSIONS = 500, MAX_FRAMES = 1500;
 // The instant, per part, up to which frames must be handed in to continue.
 const commitTimes = motion => [...motion.gaps.map(([, end]) => end - EARLY_COMMIT), motion.duration + END_MARGIN];
 
-function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, exportReport = false }) {
+function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, exportReport = false, onResult = null }) {
     const sessions = new Map();
     const sweep = () => { for (const [id, s] of sessions) if (s.expires < Date.now()) sessions.delete(id); };
     setInterval(sweep, 30_000).unref();
@@ -90,6 +90,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
 
         sessions.delete(body.sessionId);
         const result = score(s.mode, s.motion, s.reader, s.frames);
+        onResult?.({ mode: s.mode, gap: s.gap, ...result });
         // The motion is never used again, so revealing it cannot help pass a later
         // attempt. It is still labelled data for training a bot: demo/study only.
         const extra = exportReport ? { report: report(s.mode, s.motion, s.reader, s.frames, result) } : {};
@@ -103,7 +104,10 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
             return sendJson(res, 200, { done: true, logged: true, scores, ...extra });
         }
         const token = result.passed ? { token: issueToken(body.sessionId) } : {};
-        sendJson(res, 200, { done: true, ...result, ...token, ...extra });
+        // Scores and the fit are hints for tuning a bot, so without the export only
+        // the outcome goes out. The reason stays: people need it to do better.
+        const shown = exportReport ? result : { passed: result.passed, reason: result.reason };
+        sendJson(res, 200, { done: true, ...shown, ...token, ...extra });
     }
 
     // Returns true when the request was one of ours.

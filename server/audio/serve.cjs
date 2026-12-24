@@ -25,7 +25,11 @@ const sendJson = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(body));
 };
-const audio = createAudioRoutes({ issueToken, readJson, sendJson, exportReport: true });
+// AUDIO_EXPORT=0: attack-test target. Clients get only pass/fail and the reason;
+// the scores go to the server log, so an attacker's claimed pass rate can be checked.
+const exportReport = process.env.AUDIO_EXPORT !== '0';
+const audio = createAudioRoutes({ issueToken, readJson, sendJson, exportReport,
+    onResult: exportReport ? null : ({ fit, ...result }) => console.log('[attempt]', JSON.stringify(result)) });
 
 const server = http.createServer(async (req, res) => {
     try {
@@ -47,4 +51,4 @@ if (require.main === module) {
     server.listen(port, process.env.PORT ? '0.0.0.0' : '127.0.0.1', () => console.log(
         `손가락: http://localhost:${port}/audio-finger/\n이어폰: http://localhost:${port}/audio-space/\n섞은 것: http://localhost:${port}/audio-mix/`));
 }
-module.exports = { server, audio };
+module.exports = { server, audio, exportReport };
