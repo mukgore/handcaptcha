@@ -2,7 +2,7 @@
 python round1.py <동작 폴더> <공격 원본 폴더> <hand_landmarker.task> <hamer.npz> <출력.json> <보정 동작 폴더> <hamer_calib.npz>
 
 *_cal: 인식기와 생성기의 관절 위치 정의 차이(관절별 상수)를 참조 동작 시드 101-105에서 재서 뺀 판."""
-import json, math, pickle, subprocess, sys
+import json, math, os, pickle, subprocess, sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -22,12 +22,14 @@ from masks import CX, CY, H, R, TIPS, W, COLOR, angle, apply, frame, hidden, loa
 
 NAMES = list(FINGERS)                       # THUMB..PINKY, TIPS 와 같은 순서
 CENTER = np.array([CX, CY], float)
-LIB = json.loads(subprocess.check_output(["node", str(HERE / "library.cjs")]))
+BIG = os.environ.get("REDBLUE_BIG")      # round1_big.py 가 큰 동작 참조 목록으로 바꿔 쓴다
+LIB = json.loads(subprocess.check_output(["node", str(HERE / "gen_big.cjs"), "101", "140"] if BIG else ["node", str(HERE / "library.cjs")]))
 for c in LIB:
     c["xy"] = np.array(c.pop("frames"))
 POOL = np.concatenate([c["xy"] for c in LIB])
 LIB_MEAN = POOL.mean(0)
-TIP_ANGLE = np.array([np.angle(np.exp(1j * angle(POOL[:, t])).mean()) for t in TIPS])
+OUT_OF = lambda q: q[np.hypot(*(q - CENTER).T) > .9 * R]     # 원 안에 숨은 손끝 위치는 뺀다
+TIP_ANGLE = np.array([np.angle(np.exp(1j * angle(OUT_OF(POOL[:, t]))).mean()) for t in TIPS])
 GRID = np.linspace(0, 1, 60)
 
 
@@ -46,7 +48,9 @@ RING = np.arange(-1800, 1800) * np.pi / 1800
 def ring_of(lib, pair):
     out = np.zeros(len(RING), bool)
     for t in pair:
-        q = lib["xy"][:, t]
+        q = OUT_OF(lib["xy"][:, t])
+        if not len(q):
+            continue
         d, m = wrap(angle(q) - angle(q[0])), 12 / np.hypot(*(q - CENTER).T)
         lo, hi = (d - m).min(), (d + m).max()
         out |= np.abs(wrap(RING - angle(q[0]) - (lo + hi) / 2)) <= (hi - lo) / 2
@@ -121,7 +125,7 @@ def calibration():
                 p = [lm[spec["base"]], *[lm[k] for k in spec["chain"]]]
                 g = np.diff(p, axis=0)
                 seg[f].append([*(np.linalg.norm(g, axis=1) / s), calibrate.turn_deg(g[0], g[1]), calibrate.turn_deg(g[1], g[2])])
-                if i == 0:
+                if (np.hypot(*(lm[TIPS] - CENTER).T) > R).all() if BIG else i == 0:
                     neutral[f].append(math.degrees(wrap(math.atan2(g[0][1], g[0][0]) - a)))
     out = {"base_joint_fan": {}, "fingers": {}}
     for j in BASE_JOINTS:
@@ -129,6 +133,9 @@ def calibration():
         out["base_joint_fan"][LANDMARK_NAMES[j]] = {"a_mean": m[0], "b_mean": m[1]}
     for f in NAMES:
         s = np.array(seg[f])
+        if BIG:                             # 원본 calibrate.py 처럼 화면 쪽으로 접혀 짧아진 표본은 뺀다
+            med = np.median(s, axis=0)
+            s = s[(s[:, 1] > .5 * med[1]) & (s[:, 2] > .5 * med[2])]
         bent = np.abs(s[:, 3]) > 10
         lo, hi = np.percentile(s[:, 3], [3, 97])
         out["fingers"][f] = {"L1": np.median(s[:, 0]), "L2": np.median(s[:, 1]), "L3": np.median(s[:, 2]),

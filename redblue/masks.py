@@ -39,6 +39,9 @@ def sectors(clip):
     out = []
     for t in rng.choice(TIPS, 2, replace=False):
         q = clip["xy"][:, t]
+        q = q[np.hypot(q[:, 0] - CX, q[:, 1] - CY) > .9 * R]    # 원 안에 숨은 동안은 덮을 필요가 없다
+        if not len(q):
+            continue
         base = angle(q[0])
         d, m = wrap(angle(q) - base), MARGIN / np.hypot(q[:, 0] - CX, q[:, 1] - CY)
         out.append({"tip": int(t), "lo": float(base + (d - m).min()), "hi": float(base + (d + m).max())})
