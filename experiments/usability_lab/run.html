@@ -381,8 +381,8 @@ function sampleVitals(points, capturedAt) {
     } catch {} // getImageData can throw on a tainted/not-yet-ready frame -- skip that sample
 }
 
-async function api(path, body) {
-    const r = await fetch(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body || {}) });
+async function api(path, body, signal) {
+    const r = await fetch(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body || {}), signal });
     return { status: r.status, body: await r.json() };
 }
 
@@ -997,12 +997,19 @@ function onTransitionMatched(reachedIdx, next, done) {
     }
 }
 
+// A reply that never arrives must not block every later check: stop waiting and
+// let the next poll ask again (the server repeats a reply for a cleared stage).
+// The wait grows on a slow line so replies can still get through.
+const MATCH_REPLY_MS = 1500, MATCH_REPLY_MAX_MS = 6000;
+let matchReplyMs = MATCH_REPLY_MS;
+
 async function pollMatch(userLm) {
     const now = performance.now();
     if (pollInFlight || now - lastPollAt < MATCH_POLL_INTERVAL_MS) return;
     lastPollAt = now; pollInFlight = true;
     try {
-        const { status, body } = await api('/api/match', { sessionId, kfIdx, lm: userLm });
+        const { status, body } = await api('/api/match', { sessionId, kfIdx, lm: userLm }, AbortSignal.timeout(matchReplyMs));
+        matchReplyMs = Math.max(MATCH_REPLY_MS, Math.min(MATCH_REPLY_MAX_MS, 2 * (performance.now() - now)));
         if (status === 429) return;
         if (!body.matched) { setMotionStatus('waiting'); return; }
         setMotionStatus('matched');
@@ -1010,7 +1017,9 @@ async function pollMatch(userLm) {
             if (phase === 'matching') beginNextTransition(body.next);
             else onTransitionMatched(kfIdx, body.next, body.done);
         }
-    } catch (e) { /* transient network error -- next poll retries */ }
+    } catch (e) { // transient network error -- next poll retries
+        if (e?.name === 'TimeoutError') matchReplyMs = Math.min(MATCH_REPLY_MAX_MS, matchReplyMs * 2);
+    }
     finally { pollInFlight = false; }
 }
 
