@@ -18,6 +18,17 @@ const LIMITS = {
     space: { heard: .20, gap: .22, slope: .4 },
     mix: { heard: .16, gap: .24, slope: .3 }, // the worse of the two movements must meet these
 };
+// Signs of a program, applied only to an attempt that would otherwise pass.
+//  - precision: the recorded attack of 2026-12-24 was off by .010-.015; simulated
+//    people by .025 or more. No recording of a real person passing exists yet.
+//  - bones: a camera model re-estimates the hand every frame, so bone lengths
+//    drift smoothly: correlation between frames .76-.94 in seven real clips
+//    (five partly masked), .33 or more when thinned to 6 fps. A rigid model hand
+//    with random jitter gives about 0; without jitter nothing varies at all.
+// A bot that copies these properties still passes.
+const MIN_HEARD_ERROR = .02, MIN_BONE_SMOOTHNESS = .2, MIN_BONE_VARIATION = .004;
+const BONES = [[0,5],[5,6],[6,7],[7,8],[0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],
+    [0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17]];
 const AXES = [['left', 'right'], ['down', 'up'], ['far', 'near']];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -67,6 +78,19 @@ function calibrate(mode, dims, poses) {
 }
 
 const distance = (a, b) => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0) / a.length);
+
+function boneSignals(mode, hands) {
+    const rows = hands.map(hand => {
+        const p = mode === 'mix' ? hand.map(q => q.slice(2)) : hand;
+        const lengths = BONES.map(([a, b]) => Math.hypot(...p[a].map((v, i) => v - p[b][i]))), size = F.mean(lengths) || 1;
+        return lengths.map(v => v / size);
+    });
+    const each = BONES.map((_, k) => {
+        const m = F.mean(rows.map(r => r[k])), off = rows.map(r => r[k] - m), power = F.mean(off.map(v => v * v)) || 1e-12;
+        return { variation: Math.sqrt(power) / (m || 1), smoothness: F.mean(off.slice(1).map((v, i) => v * off[i])) / power };
+    });
+    return { boneVariation: F.median(each.map(e => e.variation)), boneSmoothness: F.median(each.map(e => e.smoothness)) };
+}
 
 // frames: [{t, hand|null, part}]; commits[k] = last instant accepted for part k.
 function score(mode, motion, reader, frames) {
@@ -141,9 +165,14 @@ function score(mode, motion, reader, frames) {
     const slope = mode === 'mix' ? Math.min(...slopes) : sum(uts) / sum(tts), limit = LIMITS[mode];
     const failed = heard > limit.heard || Math.min(...heardMovement) < MIN_HEARD_MOVEMENT ? 'did_not_follow' : slope < limit.slope ? 'stopped_in_gap'
         : gapError > limit.gap ? 'gap_too_far' : null;
+    const signals = boneSignals(mode, seen.map(f => f.hand));
+    const suspect = [heard < MIN_HEARD_ERROR && 'too_precise', signals.boneSmoothness < MIN_BONE_SMOOTHNESS && 'jittery_bones',
+        signals.boneVariation < MIN_BONE_VARIATION && 'rigid_bones'].filter(Boolean);
+    // The reason that goes out does not say which sign it was.
+    const reason = failed || (suspect.length ? 'not_confirmed' : null);
     const part = (e, max) => clamp(1 - e / (2 * max), 0, 1);
     return {
-        passed: !failed, ...(failed && { reason: failed }),
+        passed: !reason, ...(reason && { reason }), signals: { ...signals, suspect },
         score: .4 * part(heard, limit.heard) + .6 * part(gapError, limit.gap),
         heardError: heard, heardMovement, fit: best.fit, gapError, gapMovement: slope, lagMs: Math.round(best.lag * 1000),
         ...(mode !== 'space' && { gapJointErrorDeg: gapErrors.at(-1) * reader.meanRange }),
@@ -173,4 +202,4 @@ function report(mode, motion, reader, frames, result) {
     };
 }
 
-module.exports = { calibrate, score, report, validHand, LIMITS };
+module.exports = { boneSignals, calibrate, score, report, validHand, LIMITS };

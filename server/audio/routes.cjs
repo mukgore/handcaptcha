@@ -15,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { createMotion, createSpaceMotion } = require('./motion.cjs');
 const { render, cue } = require('./synth.cjs');
+const { createLimiter, clientKey } = require('./limit.cjs');
 const { calibrate, score, report, validHand } = require('./score.cjs');
 
 const EARLY_COMMIT = .55; // the rest of the gap is time to fetch the next part
@@ -25,7 +26,7 @@ const TTL_MS = 2 * 60 * 1000, MAX_SESSIONS = 500, MAX_FRAMES = 1500;
 // The instant, per part, up to which frames must be handed in to continue.
 const commitTimes = motion => [...motion.gaps.map(([, end]) => end - EARLY_COMMIT), motion.duration + END_MARGIN];
 
-function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, exportReport = false, onResult = null }) {
+function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, exportReport = false, onResult = null, limiter = createLimiter() }) {
     const sessions = new Map();
     const sweep = () => { for (const [id, s] of sessions) if (s.expires < Date.now()) sessions.delete(id); };
     setInterval(sweep, 30_000).unref();
@@ -55,12 +56,14 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         const dims = mode === 'finger' ? 1 : mode === 'space' && body.dims === 3 ? 3 : 2;
         const { reader, error } = calibrate(mode, dims, body.calibration);
         if (error) return sendJson(res, 400, { error });
+        const client = clientKey(req);
+        if (limiter.full(client, 'pass') || !limiter.take(client, 'challenge')) return sendJson(res, 429, { error: 'too_many' });
         sweep();
         if (sessions.size >= MAX_SESSIONS) return sendJson(res, 503, { error: 'busy' });
         const sessionId = crypto.randomBytes(16).toString('hex');
         // Comparison condition for CAPTCHA 1: cover the gaps with noise.
         const gap = mode === 'finger' && body.gap === 'noise' ? 'noise' : 'silence';
-        const s = { mode, gap, reader, motion: mode === 'space' ? createSpaceMotion(dims) : createMotion(dims, Math.random, { together: mode === 'mix' }), part: 0, committed: 0, frames: [],
+        const s = { mode, gap, client, reader, motion: mode === 'space' ? createSpaceMotion(dims) : createMotion(dims, Math.random, { together: mode === 'mix' }), part: 0, committed: 0, frames: [],
             source: typeof body.source === 'string' ? body.source.slice(0, 64) : 'unknown',
             expires: Date.now() + TTL_MS };
         sessions.set(sessionId, s);
@@ -89,7 +92,9 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         if (s.part <= s.motion.gaps.length) return sendJson(res, 200, { part: issuePart(s) });
 
         sessions.delete(body.sessionId);
-        const result = score(s.mode, s.motion, s.reader, s.frames);
+        let result = score(s.mode, s.motion, s.reader, s.frames);
+        // Checked again here: attempts started side by side all got a challenge.
+        if (result.passed && !collectDir && !limiter.take(s.client, 'pass')) result = { ...result, passed: false, reason: 'too_many' };
         onResult?.({ mode: s.mode, gap: s.gap, ...result });
         // The motion is never used again, so revealing it cannot help pass a later
         // attempt. It is still labelled data for training a bot: demo/study only.

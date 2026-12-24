@@ -116,9 +116,40 @@ for (const [mode, dims] of VARIANTS) test(`${mode} ${dims}D separates followers 
         assert.ok(rate('direction') >= .85);
         assert.ok(rate('directionFreeze') <= .15);
     }
+    assert.equal(rate('reported', { tracker: false }), 0, 'the attack of 2026-12-24');
+    console.log(`${mode} ${dims}D: improved bot (mimic) still passes ${Math.round(100 * rate('mimic'))}%`);
     assert.equal(rate('still'), 0);
     if (dims > 1) assert.ok(rate('oneAxis') <= .1, 'follows only one of the movements');
     for (const bot of ['freeze', 'sweep', 'replay']) assert.ok(rate(bot) <= .15, bot);
+});
+
+test('real tracker recordings do not look like a model hand, the attack does', () => {
+    const { boneSignals } = require('./score.cjs');
+    // Statistics only; raw recordings of people are not in the repository.
+    for (const seed of [1, 2, 3]) {
+        const random = sim.rng(seed), m = sim.makeMotion('finger', 1, random);
+        const smooth = options => boneSignals('finger', sim.record('finger', m, t => m.at(t), { random, dropout: 0, ...options }).map(f => f.hand)).boneSmoothness;
+        assert.ok(smooth({}) > .5 && smooth({ fps: 6 }) > .3, 'simulated tracker is as smooth as the real ones');
+        assert.ok(smooth({ tracker: false }) < .15);
+    }
+});
+
+test('one address gets a limited number of challenges and passes', () => {
+    const { createLimiter, clientKey } = require('./limit.cjs');
+    let now = 1e9;
+    const limiter = createLimiter({ challenges: 3, passes: 1, now: () => now });
+    assert.deepEqual([1, 2, 3, 4].map(() => limiter.take('a', 'challenge')), [true, true, true, false]);
+    assert.ok(limiter.take('b', 'challenge') && limiter.take('b', 'pass') && limiter.full('b', 'pass') && !limiter.take('b', 'pass'));
+    now += 10 * 60 * 1000 + 1;
+    assert.ok(limiter.take('a', 'challenge') && !limiter.full('b', 'pass'));
+    const from = (ip, header) => clientKey({ headers: header ? { 'cf-connecting-ip': header } : {}, socket: { remoteAddress: ip } });
+    assert.equal(from('::ffff:1.2.3.4', '9.9.9.9'), '1.2.3.4', 'a visitor cannot choose their address');
+    process.env.TRUST_PROXY = '1';
+    try {
+        assert.equal(from('10.0.0.1', '9.9.9.9'), '9.9.9.9');
+        assert.equal(from('10.0.0.1', '2001:db8:1:2:3:4:5:6'), from('10.0.0.1', '2001:db8:1:2::9'));
+        assert.notEqual(from('10.0.0.1', '2001:db8:1:2::9'), from('10.0.0.1', '2001:db8:1:3::9'));
+    } finally { delete process.env.TRUST_PROXY; }
 });
 
 test('the server reveals sound part by part and keeps the CAPTCHAs apart', async t => {
@@ -135,10 +166,10 @@ test('the server reveals sound part by part and keeps the CAPTCHAs apart', async
         assert.equal((await fetch(base + url)).status, 404, url);
     assert.equal((await post('finger/challenge', { calibration: {} })).status, 400);
 
-    const attempt = async (mode, dims, who) => {
+    const attempt = async (mode, dims, who, options) => {
         const { body } = await post(`${mode}/challenge`, { dims, calibration: sim.calibration(mode, dims) });
         const began = Date.now(), { motion } = audio.sessions.get(body.sessionId);
-        const frames = sim.record(mode, motion, sim.followers[who](motion, Math.random));
+        const frames = sim.record(mode, motion, sim.followers[who](motion, Math.random), options);
         const commits = commitTimes(motion);
         let { part } = body;
         for (let k = 0; ; k++) {
@@ -158,14 +189,16 @@ test('the server reveals sound part by part and keeps the CAPTCHAs apart', async
         return (await post(`${nextMode}/next`, { sessionId: body.sessionId, index, frames: [] })).body.error;
     };
     const results = await Promise.all([
-        attempt('finger', 1, 'extrapolate'), attempt('space', 2, 'extrapolate'), attempt('space', 3, 'extrapolate'), attempt('mix', 2, 'extrapolate'), attempt('finger', 1, 'still'), attempt('mix', 2, 'oneAxis'),
+        attempt('finger', 1, 'mimic'), attempt('space', 2, 'mimic'), attempt('space', 3, 'mimic'), attempt('mix', 2, 'mimic'), attempt('finger', 1, 'still'), attempt('mix', 2, 'oneAxis'),
+        attempt('finger', 1, 'reported', { tracker: false }),
         rejected('finger', 'finger', 0), rejected('finger', 'space', 0), rejected('space', 'space', 1), rejected('mix', 'space', 0),
     ]);
-    for (const r of results.slice(0, 6)) {
+    for (const r of results.slice(0, 7)) {
         if (exportReport) assert.ok(r.report.target.length && 'score' in r);
         else assert.deepEqual(Object.keys(r).filter(k => !['done', 'passed', 'reason', 'token'].includes(k)), [], 'no answers or scores leak');
     }
     for (const r of results.slice(0, 4)) { assert.ok(r.passed, JSON.stringify(r)); assert.ok(r.token); }
-    for (const r of results.slice(4, 6)) { assert.equal(r.passed, false); assert.equal(r.token, undefined); }
-    assert.deepEqual(results.slice(6), ['too_early', 'no_such_session', 'wrong_part', 'no_such_session']);
+    for (const r of results.slice(4, 7)) { assert.equal(r.passed, false); assert.equal(r.token, undefined); }
+    assert.equal(results[6].reason, 'not_confirmed');
+    assert.deepEqual(results.slice(7), ['too_early', 'no_such_session', 'wrong_part', 'no_such_session']);
 });

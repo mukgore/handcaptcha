@@ -43,7 +43,8 @@ function install({ shapes, mode, freeze }) {
             let t = Math.max(0, clock.currentTime - zero - .2);
             const gap = motion.gaps.find(([a, b]) => t >= a && t < b);
             if (freeze && gap) t = gap[0];
-            return motion.table[Math.min(motion.table.length - 1, Math.round(t * 50))];
+            // Nobody follows perfectly, and the server refuses those who do.
+            return motion.table[Math.min(motion.table.length - 1, Math.round(t * 50))].map((v, d) => v + .07 * Math.sin(5 * clock.currentTime + d));
         }
         // "Put it back in the middle" ends the calibration.
         if (/가운데로 가져와|시작할게요|소리에 맞춰|두 가지를 함께|움직이는 대로 손을 천천히/.test(said.at(-1))) cue = null;
@@ -51,6 +52,7 @@ function install({ shapes, mode, freeze }) {
         if (mode === 'mix') return [{ left: .05, right: .95 }[cue] ?? .5, cue === 'fist' ? 0 : 1];
         return { left: [.05, .5], right: [.95, .5], up: [.5, .95], down: [.5, .05] }[cue] || [.5, .5];
     };
+    const drift = Array.from({ length: 21 }, () => [0, 0, 0]); // tracker errors carry over between frames
     window.Hands = class {
         setOptions() {}
         onResults(f) { this.done = f; }
@@ -59,7 +61,8 @@ function install({ shapes, mode, freeze }) {
             await new Promise(r => setTimeout(r, 30));
             const p = pose(), aspect = image.videoHeight / image.videoWidth;
             const opening = mode === 'finger' ? p[0] : mode === 'mix' ? p[1] : 1;
-            const world = shapes[Math.round(Math.max(0, Math.min(1, opening)) * 100)];
+            const world = shapes[Math.round(Math.max(0, Math.min(1, opening)) * 100)]
+                .map((q, i) => q.map((v, k) => v + (drift[i][k] = .9 * drift[i][k] + .0015 * (Math.random() - .5))));
             let [x, y] = mode === 'finger' ? [.5, .25] : mode === 'mix' ? [.25 + .5 * p[0], .3] : [.25 + .5 * p[0], .1 + .4 * p[1]];
             if (misplaced > 0) { misplaced--; x = .2; } // first: too far to the user's left
             const lm = world.map(q => ({ x: 1 - (x + 1.6 * q[0]), y: 1 - (y + 1.6 * q[1]) / aspect, z: q[2] }));

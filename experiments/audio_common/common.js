@@ -334,6 +334,7 @@ const WHY = {
     did_not_follow: '손의 움직임이 소리와 달랐어요.',
     stopped_in_gap: '소리가 끊긴 동안 손이 멈췄어요. 소리가 끊겨도 같은 빠르기로 계속 움직여 주세요.',
     gap_too_far: '소리가 끊긴 동안의 움직임이 예상과 달랐어요.',
+    too_many: '이 인터넷 주소에서 너무 여러 번 시도했어요. 10분쯤 뒤에 다시 해 주세요.',
     too_late: '인터넷 연결이 느려서 시간이 지났어요.',
 };
 
@@ -382,6 +383,7 @@ async function attempts(id) {
         if (result.passed) { chime(); return say('확인됐어요. 인증을 마쳤습니다.'); }
         if (/^calibration/.test(result.reason)) calibration = null;
         const why = (page.why ?? (text => text))(WHY[result.reason] || '이번에는 확인하지 못했어요.');
+        if (result.reason === 'too_many') throw new Told(why);
         if (attempt++ < MAX_ATTEMPTS) await say(why + ' 새로운 소리로 다시 해 볼게요.');
         else throw new Told(why + ' 다시 하려면 시작 버튼을 눌러 주세요.');
     }

@@ -98,20 +98,32 @@ const followers = {
     sweep(m, random) { const f = .15 + .3 * random(), p = Array.from({ length: m.dims }, () => 6.28 * random()); return t => p.map(q => .5 + .48 * Math.sin(q + 6.28 * f * t)); },
     // Another attempt's correct answer, replayed.
     replay(m, random) { const other = makeMotion(m.mode, m.dims, random); return t => other.at(t); },
+    // The attack that passed 30 out of 30 on 2026-12-24: extrapolate plus a fixed
+    // reaction lag. Recorded with { tracker: false }, a rigid hand with random jitter.
+    reported(m) { const f = followers.extrapolate(m); return t => f(t - .15); },
+    // The same attack, improved to copy human sloppiness. Nothing here stops it.
+    mimic(m, random) { const f = followers.reported(m), w = Array.from({ length: m.dims }, () => [6.28 * random(), .5 + random()]);
+        return t => f(t).map((v, d) => clamp(v + .07 * Math.sin(w[d][0] + 6.28 * w[d][1] * t))); },
     // Signal processing: reads the pitch perfectly, extends the last slope.
     extrapolate(m) { return t => { const g = inGap(m, t); if (!g) return m.at(t); const a = m.at(g[0] - .3), b = m.at(g[0] - .13); return b.map((v, d) => clamp(v + (v - a[d]) / .17 * (t - g[0] + .13))); }; },
 };
 
 const { createMotion, createSpaceMotion } = require('./motion.cjs');
 const { commitTimes } = require('./routes.cjs');
-function record(mode, m, follow, { fps = 24, random = Math.random, dropout = .03 } = {}) {
+function record(mode, m, follow, { fps = 24, random = Math.random, dropout = .03, tracker = true } = {}) {
     const commits = commitTimes(m), frames = [];
     const pace = Array.from({ length: 12 }, () => .75 + .6 * random());
     const bendOf = (v, f, j) => Math.max(0, Math.min(1, v)) ** pace[f * 3 + j];
+    // A camera model's errors carry over from frame to frame, as in real recordings.
+    const drift = Array.from({ length: 21 }, () => Array(5).fill(0)), keep = tracker ? Math.exp(-1 / fps / .25) : 0;
+    const blur = (hand, sizes) => hand.map((p, i) => p.map((v, k) =>
+        v + (drift[i][k] = keep * drift[i][k] + Math.sqrt(1 - keep ** 2) * sizes[k] * gaussian(random))));
+    const big = .004, small = tracker ? .002 : .001;
     for (let t = .02; t < commits.at(-1); t += 1 / fps) {
         const p = follow(t);
         const hand = random() < dropout ? null
-            : mode === 'finger' ? handShape(p[0], { noise: .002, random, bendOf }) : mode === 'mix' ? handMix(p, { noise: .004, random, bendOf }) : handAt(p, { noise: .004, random });
+            : mode === 'finger' ? blur(handShape(p[0], { bendOf }), Array(3).fill(small))
+            : mode === 'mix' ? blur(handMix(p, { bendOf }), [big, big, small, small, small]) : blur(handAt(p), [big, big]);
         frames.push({ t, hand, part: commits.findIndex(c => t <= c) });
     }
     return frames;
