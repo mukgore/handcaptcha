@@ -22,7 +22,8 @@ root.dataset.lab = ['core', ...flags].join(' ');
 window.__lab = { flags: [...flags] };
 
 const LEAD_FIRST_MS = 900, LEAD_MS = 600, SLOW = .6, HELP_MS = 8000, REPLAY_MS = 6000, MAX_REPLAYS = 2, MISSING_GRACE_MS = 250;
-const REPLY_LIMIT_MS = 2500, SLOW_NOTICE_MS = 1200, OFFLINE_MS = 9000;
+// First wait is short because replies do get lost; it doubles so a slow line still gets through.
+const REPLY_LIMIT_MS = 1500, REPLY_LIMIT_MAX_MS = 6000, SLOW_NOTICE_MS = 1200, OFFLINE_MS = 9000;
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 
 document.querySelector('.header-badge').hidden = true;
@@ -287,7 +288,7 @@ setMotionStatus = state => { if (state === 'missing' || (warned && state === 'wa
 // ---------- the server can stop answering: never leave the page waiting ----------
 // A single late reply used to freeze the page even with a correct pose (seen in a real
 // session), so each question has a time limit and is asked again.
-let lastReply = 0;
+let lastReply = 0, replyLimit = REPLY_LIMIT_MS;
 pollMatch = async userLm => {
     const now = performance.now();
     if (pollInFlight || now - lastPollAt < MATCH_POLL_INTERVAL_MS) return;
@@ -298,11 +299,12 @@ pollMatch = async userLm => {
         let status, body;
         try {
             const r = await fetch('/api/match', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sessionId, kfIdx, lm: userLm }), signal: AbortSignal.timeout(REPLY_LIMIT_MS) });
+                body: JSON.stringify({ sessionId, kfIdx, lm: userLm }), signal: AbortSignal.timeout(replyLimit) });
             status = r.status; body = await r.json();
         } finally { clearTimeout(notice); }
         if (signal.aborted) return;
         lastReply = performance.now();
+        replyLimit = Math.max(REPLY_LIMIT_MS, Math.min(REPLY_LIMIT_MAX_MS, 2 * (lastReply - now)));
         if (status === 429) {
             if (body.reason === 'attempt_cap') freshChallenge('이 동작은 인식이 어려웠어요. 새 동작으로 바꿨어요.');
             return;
@@ -315,7 +317,8 @@ pollMatch = async userLm => {
             if (phase === 'matching') beginNextTransition(body.next);
             else onTransitionMatched(kfIdx, body.next, body.done);
         }
-    } catch {
+    } catch (error) {
+        if (error?.name === 'TimeoutError') replyLimit = Math.min(REPLY_LIMIT_MAX_MS, replyLimit * 2);
         if (!signal.aborted && performance.now() - Math.max(lastReply, stageAt) > OFFLINE_MS) {
             reportFailure('network', '인터넷 연결이 끊겼어요. 연결을 확인한 뒤 다시 시도해 주세요.');
         }

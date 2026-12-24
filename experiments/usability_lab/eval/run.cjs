@@ -30,7 +30,7 @@ const SCENARIOS = {
     back: { lag: 250, backMs: 3000 }, expired: { lag: 250, fault: 'expired' }, submitDrop: { lag: 250, fault: 'submit' },
     slowModel: { lag: 250, modelMs: 7000 }, slowServer: { lag: 250, fault: 'slowServer' }, second: { lag: 250, second: true }, rotate: { lag: 250, rotate: true, view: 'phone' },
     jump: { lag: 250, jump: true },
-    stall: { lag: 250, fault: 'stall' }, denied: { lag: 250, fault: 'denied' }, far: { lag: 250, far: true }, tremor: { lag: 700, tau: 450 }, still: { lag: 250, still: true },
+    stall: { lag: 250, fault: 'stall' }, hang: { lag: 250, fault: 'hang' }, slowLine: { lag: 250, fault: 'slowLine' }, denied: { lag: 250, fault: 'denied' }, far: { lag: 250, far: true }, tremor: { lag: 700, tau: 450 }, still: { lag: 250, still: true },
 };
 const port = 20000;
 process.setMaxListeners(0);
@@ -100,6 +100,15 @@ async function session(browser, variant, name, viewport, during) {
     if (p.fault === 'stall') await page.route('**/api/match', async r => {
         if (++matches !== 6) return r.continue();
         const reply = await r.fetch(); await sleep(9000); await r.fulfill({ response: reply }).catch(() => {});
+    });
+    if (p.fault === 'slowLine') await page.route('**/api/match', async r => { const reply = await r.fetch(); await sleep(2000); await r.fulfill({ response: reply }).catch(() => {}); });
+    // The request after "holding" at pose 2 never gets any answer (a real user hit this freeze).
+    let holding = false, hung = false;
+    if (p.fault === 'hang') await page.route('**/api/match', async r => {
+        if (holding && !hung) { hung = true; return; }
+        const reply = await r.fetch(), body = await reply.json();
+        holding = !!body.holding && r.request().postDataJSON().kfIdx === 1;
+        await r.fulfill({ response: reply }).catch(() => {});
     });
     if (p.fault === 'slowServer') await page.route('**/api/challenge', async r => { await sleep(7000); await r.continue().catch(() => {}); });
     if (p.fault === 'submit') await page.route('**/api/submit', r => dropped++ ? r.continue() : r.abort());
