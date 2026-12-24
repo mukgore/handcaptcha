@@ -246,6 +246,8 @@ def run(work, orig, task, outpath):
                 P["baseline"] = base
             for a, xy in P.items():
                 preds.setdefault((a, kind), {})[i] = (xy, m)
+    # 다른 채점으로 다시 계산할 수 있게 공격 좌표를 작업 폴더(저장소 밖)에 남긴다
+    np.savez(work / "preds.npz", **{f"{a}/{k}/{i}": v[0] for (a, k), by in preds.items() for i, v in by.items()})
     rep = {"clips": list(clips), "rows": [], "info": info}
     for (a, kind), by in sorted(preds.items()):
         rows, pay = [], []
