@@ -73,6 +73,19 @@
         .verdict.pass{background:#dcfce7;color:#166534;border:1px solid #bbf7d0}
         .verdict.fail{background:#fee2e2;color:#991b1b;border:1px solid #fecaca}
         .verdict.logged{background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe}
+        .review{margin-top:20px;padding-top:16px;border-top:1px solid var(--border)}
+        .review h3{font-size:15px}
+        .review-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+        .review-tabs button,.review-play{min-height:36px;padding:0 12px;border:1px solid var(--border);border-radius:8px;background:#fff;font:inherit;font-size:13px;cursor:pointer}
+        .review-tabs button[aria-pressed=true]{background:var(--primary);border-color:var(--primary);color:#fff}
+        .review-views{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+        .review-views canvas,#reviewGraph{display:block;width:100%;border-radius:8px}
+        .review-views canvas{aspect-ratio:1;background:#0f172a}
+        .review figcaption{margin-top:4px;color:var(--text-secondary);font-size:12px;text-align:center}
+        #reviewGraph{height:84px;margin-top:10px;cursor:pointer}
+        .review-bar{display:flex;align-items:center;gap:10px;margin-top:8px}
+        .review-bar input[type=range]{flex:1;min-width:0}
+        .review p,.review label{margin-top:8px;color:#475569;font-size:13px;line-height:1.5;word-break:keep-all}
         .btn-row{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:20px}
         .redirect-msg{text-align:center;color:var(--text-secondary);font-size:13px;margin-top:12px}
         .intro-illustration{display:block;width:min(100%,520px);height:auto;border-radius:var(--radius);box-shadow:var(--shadow)}
@@ -192,6 +205,18 @@
         <div class="verdict" id="verdict"></div>
         <div class="redirect-msg" id="protectedActionMsg"></div>
         <div class="redirect-msg">1은 영상과 같은 움직임, 0은 가만히 있는 손과 같은 수준입니다.</div>
+        <section class="review" id="review" aria-labelledby="reviewTitle" hidden>
+            <div class="review-head"><h3 id="reviewTitle">정답과 비교</h3>
+                <div class="review-tabs" id="reviewTabs"><button type="button">영상 1</button> <button type="button">영상 2</button></div></div>
+            <div class="review-views">
+                <figure><canvas id="reviewVideo" width="80" height="80"></canvas><figcaption>보았던 화면</figcaption></figure>
+                <figure><canvas id="reviewHands" width="440" height="440"></canvas><figcaption>회색 정답 · 파랑 내 손</figcaption></figure>
+            </div>
+            <canvas id="reviewGraph" width="832" height="168" role="img" aria-label="시간에 따른 손끝 오차 그래프"></canvas>
+            <div class="review-bar"><button type="button" class="review-play" id="reviewPlay">재생</button><input type="range" id="reviewSeek" min="0" max="55" value="0" aria-label="다시 보기 위치"><span id="reviewTime" style="font-size:13px"></span></div>
+            <label><input type="checkbox" id="reviewShift" checked> 반응이 늦은 만큼 당겨서 비교</label>
+            <p id="reviewNote"></p>
+        </section>
         <div class="btn-row">
             <button type="button" class="btn btn-primary" onclick="location.reload()">다시 시작하기</button>
             <button type="button" class="btn btn-secondary" id="downloadResult">결과 데이터 다운로드</button>
@@ -299,7 +324,7 @@ const MODE = location.pathname.startsWith('/gray') ? 'gray' : 'dots';
 const MEDIA_TIMEOUT_MS = 25000;
 const PLAY_BUFFER_MS = 200;      // 통신 흔들림을 흡수하려고 화면을 조금 늦게 튼다
 const TRACK_INTERVAL_MS = 200;   // 좌표를 모아 보내는 간격
-const REACTION_TAIL_MS = 700;    // 영상이 끝난 뒤에도 반응 지연만큼 더 받는다
+const REACTION_TAIL_MS = 1600;   // 영상이 끝난 뒤에도 반응 지연만큼 더 받는다
 const HANDS_BASE = 'https://unpkg.com/@mediapipe/hands@0.4.1675469240/';
 
 let selectedHand = null;
@@ -308,13 +333,13 @@ let hands = null, camStream = null, animId = null;
 let phase = 'intro';
 let sessionLog = [], sessionStart = null;
 let vitalSamples = [];
+let shown = []; // 다시 보기용으로 남겨 두는 받은 화면
 let playStart = null, frames = [], pendingSamples = [], source = null;
 let palmHold = null;
 let lastPollAt = 0, pollInFlight = false;
 
 const byId = id => document.getElementById(id);
 const rv = byId('refVideo');
-const rvCtx = rv.getContext('2d');
 const cv = byId('cameraVideo');
 const handSelector = new UsabilitySelection.Selector();
 
@@ -430,7 +455,62 @@ function renderResult(result) {
     if (result.passed) api('/api/consume', { token: result.token }).then(({body}) => {
         byId('protectedActionMsg').textContent = body.ok ? `보호 동작: ${body.demoProtectedAction}` : `토큰 소비 실패: ${body.reason}`;
     }).catch(() => { byId('protectedActionMsg').textContent = '보호 동작 호출 실패'; });
+    showReview(result);
     showScr('screenResult');
+}
+
+// ===== 다시 보기: 판정이 끝난 뒤 서버가 돌려준 정답과 내 손을 겹쳐 본다 =====
+const BONES = [[0,1,2,3,4],[0,5,6,7,8],[5,9,13,17],[9,10,11,12],[13,14,15,16],[0,17,18,19,20]];
+const palmUnit = P => { const h = Math.hypot(P[9][0] - P[0][0], P[9][1] - P[0][1]) || 1; return P.map(p => [(p[0] - P[0][0]) / h, (p[1] - P[0][1]) / h]); };
+function showReview(result) {
+    if (!result.review?.length) return;
+    byId('review').hidden = false;
+    const { size, kind } = challenge, seek = byId('reviewSeek'), play = byId('reviewPlay'), tabs = [...byId('reviewTabs').children];
+    const hands = byId('reviewHands'), graph = byId('reviewGraph'), h = hands.getContext('2d'), g = graph.getContext('2d');
+    const mine = result.review.map((_, i) => sessionLog.filter(x => x.phase === 'playing' && x.round === i && x.lm && x.videoTime !== null));
+    let tab = 0, playing = false, startedAt = 0;
+    const skeleton = (P, color, width) => {
+        h.strokeStyle = color; h.lineWidth = width; h.lineCap = h.lineJoin = 'round';
+        for (const bone of BONES) { h.beginPath(); bone.forEach((j, i) => h[i ? 'lineTo' : 'moveTo'](220 + P[j][0] * 135, 385 + P[j][1] * 135)); h.stroke(); }
+    };
+    const draw = () => {
+        const v = result.review[tab], f = Number(seek.value), n = v.answer.length, shift = byId('reviewShift').checked;
+        const use = shift ? v.relaxed : v.judged, lag = shift && use ? use.lagSeconds : 0, dark = f >= v.blackout[0] && f < v.blackout[1];
+        if (shown[tab]?.[f]) paint(shown[tab][f], size, kind, byId('reviewVideo'));
+        h.clearRect(0, 0, 440, 440);
+        skeleton(palmUnit(v.answer[f]), '#94a3b8', 16);
+        const at = (f / v.fps + lag) * 1000, near = mine[tab].reduce((a, x) => !a || Math.abs(x.videoTime - at) < Math.abs(a.videoTime - at) ? x : a, null);
+        if (near && Math.abs(near.videoTime - at) < 200) skeleton(palmUnit(near.lm).map(p => v.mirrored ? [-p[0], p[1]] : p), '#60a5fa', 6);
+        const w = graph.width, H = graph.height, X = i => i / (n - 1) * w, e = use?.errors || [], top = Math.max(.6, ...e), Y = x => H - 6 - x / top * (H - 40);
+        g.clearRect(0, 0, w, H); g.fillStyle = '#f1f5f9'; g.fillRect(0, 0, w, H);
+        g.fillStyle = '#cbd5e1'; g.fillRect(X(v.blackout[0]), 0, X(v.blackout[1]) - X(v.blackout[0]), H);
+        g.fillStyle = '#475569'; g.font = '22px "Noto Sans KR",sans-serif'; g.textAlign = 'left'; g.fillText('손끝 오차', 10, 26);
+        g.textAlign = 'center'; g.fillText('완전 가림', X((v.blackout[0] + v.blackout[1]) / 2), H - 12);
+        g.strokeStyle = '#dc2626'; g.lineWidth = 4; g.beginPath(); e.forEach((x, i) => g[i ? 'lineTo' : 'moveTo'](X(i), Y(x))); g.stroke();
+        g.strokeStyle = '#1e293b'; g.lineWidth = 2; g.beginPath(); g.moveTo(X(f), 0); g.lineTo(X(f), H); g.stroke();
+        byId('reviewTime').textContent = `${(f / v.fps).toFixed(1)}초${dark ? ' · 가림' : ''}`;
+        byId('reviewNote').textContent = !v.judged ? '손이 충분히 인식되지 않아 비교할 수 없습니다.'
+            : v.relaxed.lagSeconds > v.judged.lagSeconds && v.relaxed.score > v.judged.score + .02
+                ? `판정 점수는 ${v.judged.score.toFixed(2)}입니다. 반응 지연을 1.47초까지 봐주면 ${v.relaxed.lagSeconds.toFixed(1)}초 늦은 것으로 볼 때 ${v.relaxed.score.toFixed(2)}입니다.`
+                : `판정 점수는 ${v.judged.score.toFixed(2)}입니다. 반응 지연을 더 봐줘도 점수가 오르지 않습니다.`;
+        tabs.forEach((b, i) => b.setAttribute('aria-pressed', i === tab));
+    };
+    const step = now => {
+        if (!playing) return;
+        const n = result.review[tab].answer.length;
+        seek.value = Math.floor((now - startedAt) / 1000 * result.review[tab].fps) % n; draw(); requestAnimationFrame(step);
+    };
+    const pause = () => { playing = false; play.textContent = '재생'; };
+    play.onclick = () => {
+        if (playing) return pause();
+        playing = true; play.textContent = '멈춤'; startedAt = performance.now() - Number(seek.value) / result.review[tab].fps * 1000; requestAnimationFrame(step);
+    };
+    seek.oninput = () => { pause(); draw(); };
+    byId('reviewShift').onchange = draw;
+    graph.onclick = e => { pause(); seek.value = Math.round(e.offsetX / graph.clientWidth * 55); draw(); };
+    tabs.forEach((b, i) => { b.onclick = () => { pause(); tab = i; seek.value = 0; draw(); }; });
+    byId('reviewVideo').style.imageRendering = 'pixelated';
+    draw();
 }
 
 const trial = byId('screenTrial');
@@ -523,6 +603,7 @@ function resetAttempt() {
     sessionStart = null;
     sessionLog = [];
     vitalSamples = [];
+    shown = [];
     challenge = round = null;
     stopPlayback();
     selectedHand = null;
@@ -743,14 +824,14 @@ function observePalm(selection, handedness, capturedAt) {
 }
 
 // 받은 화면 한 장을 그린다. bits: 1비트 점 영상, gray: 8비트 회색 영상
-function paint(data, size, kind) {
-    const raw = atob(data), im = rvCtx.createImageData(size, size);
-    if (rv.width !== size) rv.width = rv.height = size;
+function paint(data, size, kind, canvas = rv) {
+    const raw = atob(data), ctx = canvas.getContext('2d'), im = ctx.createImageData(size, size);
+    if (canvas.width !== size) canvas.width = canvas.height = size;
     for (let i = 0; i < size * size; i++) {
         const v = kind === 'bits' ? (raw.charCodeAt(i >> 3) >> (7 - (i & 7)) & 1) * 255 : raw.charCodeAt(i);
         im.data.set([v, v, v, 255], i * 4);
     }
-    rvCtx.putImageData(im, 0, 0);
+    ctx.putImageData(im, 0, 0);
 }
 
 function showRound(next) {
@@ -836,6 +917,7 @@ async function playRound() {
                 else requestAnimationFrame(draw);
             };
         });
+        shown[round.index] = frames;
         await sendSamples();
         if (signal.aborted) return;
         phase = 'scoring';

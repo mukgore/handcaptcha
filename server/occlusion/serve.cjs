@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { makeRound, MODES, T, N, FPS, PREVIEW_N } = require('./motion.cjs');
-const { scoreRound, THRESHOLD } = require('./scoring.cjs');
+const { scoreRound, reviewRound, THRESHOLD } = require('./scoring.cjs');
 const { isMatch } = require('../scoring.cjs');
 const { issueToken, consumeToken } = require('../sessions.cjs');
 const { computeVitalsAdvisory } = require('../vitals.cjs');
@@ -58,7 +58,7 @@ const publicRound = s => ({ index: s.results.length, preview: s.round.preview.to
 function challenge(body, res) {
     if (sessions.size >= MAX_SESSIONS) return send(res, 503, { error: 'busy' });
     const id = crypto.randomBytes(16).toString('hex');
-    const session = { id, mode: Object.hasOwn(MODES, body.mode) ? body.mode : DEFAULT_MODE, thumbRight: body.thumbRight === true, results: [], expiresAt: Date.now() + SESSION_TTL_MS };
+    const session = { id, mode: Object.hasOwn(MODES, body.mode) ? body.mode : DEFAULT_MODE, thumbRight: body.thumbRight === true, results: [], reviews: [], expiresAt: Date.now() + SESSION_TTL_MS };
     openRound(session); sessions.set(id, session);
     send(res, 200, { sessionId: id, mode: session.mode, kind: session.round.kind, totalRounds: ROUNDS, frames: T, size: N, fps: FPS, round: publicRound(session) });
 }
@@ -107,11 +107,12 @@ function track(session, body, res) {
 function finish(session, body, res) {
     if (session.state !== 'playing' || Date.now() - session.startedAt < T * 1000 / FPS) return send(res, 409, { error: 'not_finished' });
     const r = scoreRound(session.round, session.samples);
-    session.results.push({ ...r, late: session.late, passed: r.score !== null && r.score >= THRESHOLD });
+    session.reviews.push(reviewRound(session.round, session.samples));
+    session.results.push({ score: r.score, strict: r.strict, samples: r.samples, late: session.late, passed: r.score !== null && r.score >= THRESHOLD });
     if (session.results.length < ROUNDS) { openRound(session); return send(res, 200, { done: false, round: publicRound(session) }); }
     sessions.delete(session.id);
     const passed = session.results.every(x => x.passed);
-    const out = { done: true, passed, mode: session.mode, threshold: THRESHOLD, rounds: session.results, advisory: { vitals: computeVitalsAdvisory(body.vitalSamples) } };
+    const out = { done: true, passed, mode: session.mode, threshold: THRESHOLD, rounds: session.results, review: session.reviews, advisory: { vitals: computeVitalsAdvisory(body.vitalSamples) } };
     if (passed) out.token = issueToken(session.id);
     send(res, 200, out);
 }

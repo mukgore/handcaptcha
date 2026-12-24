@@ -212,6 +212,6 @@ function makeRound(mode, thumbRight) {
     const video = m.kind === 'bits' ? dotVideo(frames.map(P => silhouette(P, sc, N)), circles, black, m) : grayVideo(frames, sc, circles, black);
     // 시작 자세 그림은 같은 굽힘을 '다른 손'(비율, 시점, 크기가 다름)으로 그린다.
     const start = project(flex.slice(0, 1), PREVIEW_N, thumbRight);
-    return { frames, blackout: black, video, kind: m.kind, startPose: start.frames[0], preview: Buffer.from(gray(start.frames[0], start.sc, PREVIEW_N)) };
+    return { frames, blackout: black, circles, video, kind: m.kind, startPose: start.frames[0], preview: Buffer.from(gray(start.frames[0], start.sc, PREVIEW_N)) };
 }
 module.exports = { makeRound, normalize, MODES, T, N, FPS, PREVIEW_N };

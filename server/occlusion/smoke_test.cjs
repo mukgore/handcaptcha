@@ -28,10 +28,13 @@ async function attempt(mode, answer, delay = 0) {
         assert.equal(count, 56);
         assert.notEqual((await fetch(`${base}/api/stream?session=${id}`)).status, 200, '같은 문제를 두 번 볼 수 없다');
         await Promise.all(sends); await sleep(150);
-        const done = await api('/api/finish', { sessionId: id }); seen.push(done.text);
+        const done = await api('/api/finish', { sessionId: id }); if (!done.body.done) seen.push(done.text);
         assert.equal(done.status, 200, done.text);
-        assert(!/"(frames|blackout|startPose|lm)":\[/.test(seen.join('')), '정답이 응답에 들어 있다');
-        if (done.body.done) return done.body;
+        assert(!/"frames":\[|"(blackout|startPose|lm|answer|circles|review)":/.test(seen.join('')), '정답이 응답에 들어 있다');
+        if (done.body.done) {
+            assert(done.body.review.length === 2 && done.body.review.every(v => v.answer.length === 56), '끝난 뒤에는 정답을 돌려준다');
+            return done.body;
+        }
     }
 }
 const unit = P => P.map(p => [p[0] / 80, p[1] / 80]);
