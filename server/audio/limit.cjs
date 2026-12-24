@@ -2,6 +2,7 @@
 // so it resets on restart and is per process. It slows a bot down; an attacker
 // with many addresses is not stopped.
 'use strict';
+const crypto = require('crypto');
 const WINDOW_MS = 10 * 60 * 1000, MAX_KEYS = 20_000;
 const number = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback);
 
@@ -28,8 +29,13 @@ function createLimiter({ challenges = number(process.env.AUDIO_MAX_CHALLENGES, 3
 
 // Render puts Cloudflare in front, which overwrites this header. Anywhere else a
 // visitor could write it themselves, so it is only read there or with TRUST_PROXY=1.
+let warned = false;
 function clientKey(req) {
     const trusted = process.env.RENDER || process.env.TRUST_PROXY === '1';
+    if (trusted && !req.headers['cf-connecting-ip'] && !warned) {
+        warned = true;
+        console.warn('[limit] no cf-connecting-ip header: visitors behind the proxy share one limit');
+    }
     const ip = String((trusted && req.headers['cf-connecting-ip']) || req.socket.remoteAddress).replace(/^::ffff:/, '');
     if (!ip.includes(':')) return ip;
     // One IPv6 household usually owns a whole /64.
@@ -37,4 +43,7 @@ function clientKey(req) {
     const full = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
     return full.slice(0, 4).map(part => parseInt(part || '0', 16).toString(16)).join(':') + '::/64';
 }
-module.exports = { createLimiter, clientKey };
+// For logs: tells addresses apart without writing them down.
+const salt = crypto.randomBytes(16);
+const nameOf = key => crypto.createHash('sha256').update(salt).update(key).digest('hex').slice(0, 8);
+module.exports = { createLimiter, clientKey, nameOf };

@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { createMotion, createSpaceMotion } = require('./motion.cjs');
 const { render, cue } = require('./synth.cjs');
-const { createLimiter, clientKey } = require('./limit.cjs');
+const { createLimiter, clientKey, nameOf } = require('./limit.cjs');
 const { calibrate, score, report, validHand } = require('./score.cjs');
 
 const EARLY_COMMIT = .55; // the rest of the gap is time to fetch the next part
@@ -57,7 +57,10 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         const { reader, error } = calibrate(mode, dims, body.calibration);
         if (error) return sendJson(res, 400, { error });
         const client = clientKey(req);
-        if (limiter.full(client, 'pass') || !limiter.take(client, 'challenge')) return sendJson(res, 429, { error: 'too_many' });
+        if (limiter.full(client, 'pass') || !limiter.take(client, 'challenge')) {
+            console.log('[limit] refused', nameOf(client));
+            return sendJson(res, 429, { error: 'too_many' });
+        }
         sweep();
         if (sessions.size >= MAX_SESSIONS) return sendJson(res, 503, { error: 'busy' });
         const sessionId = crypto.randomBytes(16).toString('hex');
@@ -95,7 +98,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         let result = score(s.mode, s.motion, s.reader, s.frames);
         // Checked again here: attempts started side by side all got a challenge.
         if (result.passed && !collectDir && !limiter.take(s.client, 'pass')) result = { ...result, passed: false, reason: 'too_many' };
-        onResult?.({ mode: s.mode, gap: s.gap, ...result });
+        onResult?.({ client: nameOf(s.client), mode: s.mode, gap: s.gap, ...result });
         // The motion is never used again, so revealing it cannot help pass a later
         // attempt. It is still labelled data for training a bot: demo/study only.
         const extra = exportReport ? { report: report(s.mode, s.motion, s.reader, s.frames, result) } : {};
