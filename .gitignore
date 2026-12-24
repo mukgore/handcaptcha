@@ -20,3 +20,6 @@ run_server.log
 node_modules/
 package-lock.json
 
+
+# Hand coordinates of real people
+experiments/usability_lab/eval/*.recordings.json

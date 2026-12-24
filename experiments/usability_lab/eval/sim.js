@@ -50,18 +50,40 @@
     if (S.lost === 1 && now - playStart >= P.loseMs) { S.lost = 2; ev('hand_back'); }
     return pose.map(p => [p[0] + (Math.random() - .5) * .004, p[1] + (Math.random() - .5) * .004]);
   }
+  // Recorded participant: the coordinates come from a real attempt, by stage and time.
+  const rec = P.rec, at = (fr, t) => { let i = 0; while (i < fr.length - 1 && fr[i + 1].t <= t) i++; return i === fr.length - 1 && t > fr[i].t ? fr[Math.max(0, i - (Math.floor(t / 40) % Math.min(6, fr.length)))].lm : fr[i].lm; };
+  const started = {}; let lastLm = null;
+  function recorded(now) {
+    const v = el('refVideo'), performing = el('screenTrial')?.dataset.stage === 'perform', playing = performing && v && !v.paused && !v.ended;
+    if (playing && !wasPlaying) { plays++; ev('motion_start', { n: plays }); }
+    if (!playing && wasPlaying) ev('motion_stop', { n: plays });
+    wasPlaying = playing;
+    if (!performing) { // before the task: the settled opening pose, with its own tremor
+      const open = rec.first.filter(f => f.lm).slice(-12);
+      const u = Math.floor(now / 40) % (2 * open.length);
+      return lastLm = open[u < open.length ? u : 2 * open.length - 1 - u].lm;
+    }
+    const key = phase === 'matching' ? 'first' : phase === 'recording' ? kfIdx - 1 : null;
+    if (key === null) return lastLm;
+    if (!(key in started)) { started[key] = now; ev('stage', { key }); }
+    const lm = at(key === 'first' ? rec.first : rec.segments[key], now - started[key]);
+    if (lm) lastLm = lm;
+    return lm;
+  }
+  // Recordings are in display coordinates; undo a mirrored preview so the palm faces the camera.
+  const turn = rec && (() => { const l = rec.first.find(f => f.lm).lm, z = (l[5][0] - l[0][0]) * (l[17][1] - l[0][1]) - (l[5][1] - l[0][1]) * (l[17][0] - l[0][0]); return (rec.side === 'right' ? -z : z) < 0; })();
   let first = null;
   window.Hands = class {
     setOptions() {} onResults(f) { this.f = f; } async initialize() { if (P.modelMs) await new Promise(r => setTimeout(r, P.modelMs)); ev('model_ready'); }
     async send() {
       await new Promise(r => setTimeout(r, 34));
       const now = performance.now(); first ??= now;
-      let lm = now - first < (P.showHandAfter || 600) ? null : participant(now);
+      let lm = now - first < (P.showHandAfter || 600) ? null : rec ? recorded(now) : participant(now);
       const back = lm && P.backMs && now - first < P.backMs + 600;
       if (lm && !S.shown) { S.shown = 1; ev('hand_shown'); }
       if (lm && P.backMs && !back && !S.turned) { S.turned = 1; ev('turned_palm'); }
       // Raw (unmirrored) right hand: the clips show the mirror view, so flip x. A back-of-hand is the other flip.
-      const pts = lm?.map(p => ({ x: !!back !== !!P.left ? p[0] : 1 - p[0], y: p[1], z: 0 }));
+      const pts = rec ? lm?.map(p => ({ x: turn ? 1 - p[0] : p[0], y: p[1], z: p[2] })) : lm?.map(p => ({ x: !!back !== !!P.left ? p[0] : 1 - p[0], y: p[1], z: 0 }));
       const hands = pts ? [pts] : [], labels = pts ? [{ label: P.left ? 'Right' : 'Left', score: .98 }] : [];
       if (pts && P.second) { // a smaller hand of someone else, at the other side
         const q = CLIPS['custom01.mp4'].frames[0];

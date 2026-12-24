@@ -15,6 +15,7 @@ const OUT = path.resolve(arg('out') || path.join(__dirname, 'results'));
 const SHOTS = process.argv.includes('--shots');
 const VARIANTS = (arg('only') || 'base,core,a,b,c,d,f,g,h,e,e2').split(',');
 const SCEN = arg('scen')?.split(',');
+const RECS = arg('recordings') && JSON.parse(fs.readFileSync(arg('recordings'), 'utf8'));
 const READ_CPS = 8;        // assumed Korean reading speed, characters per second
 const HELP_LIMIT = 45000;  // no way forward for this long = dead end
 const clips = Object.fromEntries([...loadClips().values()].map(c => {
@@ -67,17 +68,19 @@ function auditPage() {
     return o;
 }
 
-async function startServer(tries = 5) {
+if (RECS) { for (const k of Object.keys(SCENARIOS)) delete SCENARIOS[k]; for (const r of RECS) SCENARIOS['rec-' + r.id] = { rec: r, left: r.side === 'left' }; }
+
+async function startServer(pair, tries = 5) {
     const myPort = port + Math.floor(Math.random() * 20000); // several evaluators may run side by side
     const server = spawn(process.execPath, ['-r', path.join(__dirname, 'seed.cjs'), path.join(__dirname, '../../../server/index.cjs'), String(myPort)],
-        { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LAB_SEED: arg('seed') || '7', CAPTCHA_TOKEN_SECRET: 'local-evaluation' } });
+        { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LAB_SEED: arg('seed') || '7', LAB_PAIR: pair || '', CAPTCHA_TOKEN_SECRET: 'local-evaluation' } });
     process.once('exit', () => server.kill());
     await new Promise((ok, no) => { server.stdout.on('data', d => String(d).includes('listening') && ok()); server.on('exit', c => no(new Error('server exit ' + c))); }).catch(e => { if (!tries) throw e; server.failed = true; });
-    return server.failed ? startServer(tries - 1) : { server, myPort };
+    return server.failed ? startServer(pair, tries - 1) : { server, myPort };
 }
 
 async function session(browser, variant, name, viewport, during) {
-    const p = SCENARIOS[name], { server, myPort } = await startServer();
+    const p = SCENARIOS[name], { server, myPort } = await startServer(p.rec?.pair.join(','));
     const [width, height] = VIEW[p.view || viewport];
     const context = await browser.newContext({ viewport: { width, height }, permissions: ['camera'], hasTouch: width < 500 });
     const page = await context.newPage(), errors = [];
@@ -178,7 +181,8 @@ function measure(r) {
     }
     if (r.name === 'denied') m.message = samples.at(-1).texts.filter(t => t.live).map(t => t.s);
     if (r.name === 'still') m.sawMatched = samples.filter(s => /(맞았어요|좋아요)/.test(text(s))).length;
-    m.extra = r.extra;
+    m.extra = r.extra; m.plays = events.filter(e => e.name === 'motion_start').length;
+    m.notes = ['다시 보여 드릴', '벗어났', '놓쳤어요', '새 동작', '멀어요', '가까워요', '가장자리', '손목 각도', '손등', '느려요'].map(w => [w, samples.filter((s, i) => text(s).includes(w) && !(i && text(samples[i - 1]).includes(w))).length]).filter(([, n]) => n).map(([w, n]) => w + 'x' + n);
     if (r.name === 'slowModel') m.waitNotice = after(samples.find(s => s.active === 'screenTrial')?.t ?? 0, s => /(준비하고 있|오래 걸|기다려)/.test(text(s)) && !/손바닥을 보여주면 곧/.test(text(s)));
     if (r.name === 'slowServer') m.waitNotice = after(at('hand_shown'), s => /(기다려|느려|오래 걸)/.test(text(s)));
     m.beeps = r.rec.beeps;
@@ -192,7 +196,7 @@ function measure(r) {
     const jobs = [];
     for (const v of VARIANTS) {
         for (const n of Object.keys(SCENARIOS)) if (!SCEN || SCEN.includes(n)) jobs.push([v, n, 'desktop', null]);
-        if (!SCEN || SCEN.includes('layout')) for (const vp of Object.keys(VIEW)) jobs.push([v, 'normal', vp, 'layout']);
+        if (!RECS && (!SCEN || SCEN.includes('layout'))) for (const vp of Object.keys(VIEW)) jobs.push([v, 'normal', vp, 'layout']);
     }
     const report = { note: 'synthetic participant and camera; not human evidence', readingSpeed: READ_CPS, seed: arg('seed') || '7', runs: {}, layout: {} };
     async function work() {
@@ -215,5 +219,6 @@ function measure(r) {
     await Promise.all(Array.from({ length: Number(arg('jobs') || 8) }, work));
     await browser.close();
     for (const v of VARIANTS) fs.writeFileSync(path.join(OUT, `${v}.json`), JSON.stringify({ ...report, runs: pick(report.runs, v), layout: pick(report.layout, v) }, null, 1));
-    require('./summary.cjs')(OUT);
+    if (!RECS) return require('./summary.cjs')(OUT);
+    for (const v of VARIANTS) for (const r of RECS) { const m = report.runs[`${v}/rec-${r.id}`]; if (!m || m.runnerError) { console.log(v, r.id, 'ERROR', m?.runnerError); continue; } console.log(v, r.id, r.pair.join('+'), `recorded ${r.recorded.score.toFixed(2)}/${r.recorded.seconds.toFixed(0)}s`, `now ${m.passed ? 'pass' : m.finished ? 'FAIL' : 'STUCK'} ${m.score ?? '-'}/${m.seconds ?? '-'}s plays ${m.plays}`, m.notes.join(', '), m.errors?.join(';') || ''); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

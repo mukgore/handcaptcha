@@ -41,3 +41,7 @@ node experiments/usability_lab/eval/run.cjs --only base,e --shots
 - 보안 성능. 여기 나온 점수는 정답 궤적에 가까운 입력으로 만든 값이다.
 
 평가 항목은 개선하면서 함께 정했으므로 모든 항목 충족은 "알려진 문제를 고쳤다"는 뜻이다. 사람에게 좋다는 증거는 `experiments/first-use/README.md`의 관찰 절차로 얻어야 한다.
+
+## 실제 기록을 따라 움직이는 참가자
+
+`eval/recordings.cjs`는 내려받은 결과 JSON을 참가자로 바꾸고, `eval/run.cjs --recordings 파일`이 재생한다. 만들어진 파일에는 실제 사람의 손 좌표가 들어 있으므로 저장소에 올리지 않는다. 재생되는 손은 화면 안내를 읽고 자세를 고치지 못한다.

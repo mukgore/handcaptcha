@@ -213,6 +213,50 @@ setInterval(() => {
     if (on('replay') && replays < MAX_REPLAYS && performance.now() - stoppedAt > REPLAY_MS) redo();
 }, 200);
 
+// ---------- a wrist or fingertip just outside the picture is still a hand ----------
+// Recorded real attempts leave the frame by up to 16%, and the tracker estimates those joints.
+// The selector drops a hand if any of its 21 joints is outside, so it is given clamped copies;
+// the untouched joints are what gets checked and submitted.
+const OUTSIDE_OK = .17;
+const selectorUpdate = handSelector.update.bind(handSelector);
+handSelector.update = (list, now) => {
+    const real = list || [];
+    const inside = real.map(h => h.every(p => p.x >= -OUTSIDE_OK && p.x <= 1 + OUTSIDE_OK && p.y >= -OUTSIDE_OK && p.y <= 1 + OUTSIDE_OK)
+        ? h.map(p => ({ x: Math.min(1, Math.max(0, p.x)), y: Math.min(1, Math.max(0, p.y)), z: p.z })) : h);
+    const r = selectorUpdate(inside, now);
+    return r.hand ? { ...r, hand: { ...r.hand, points: real[r.hand.index] } } : r;
+};
+// One line of advice before the start. The base rewrites its own status line on every frame,
+// so advice goes to the line above it, which changes only when the advice does.
+let adviceBase = null;
+function advise(message) {
+    if (message) {
+        if (adviceBase === null) adviceBase = prepareHint.textContent;
+        if (prepareHint.textContent !== message) prepareHint.textContent = message;
+    } else if (adviceBase !== null) {
+        prepareHint.textContent = adviceBase;
+        adviceBase = null;
+    }
+}
+// The base says nothing while the palm is neither clearly front nor back, and a trembling hand
+// near that limit flips the status many times a second.
+const TILTED = '손바닥이 카메라를 똑바로 보게 해 주세요.', TILT_AFTER_MS = 1200;
+let readySince = null, readyLast = 0;
+const basePalm = observePalm;
+observePalm = (selection, handedness, at) => {
+    basePalm(selection, handedness, at);
+    const line = byId('trialStatus');
+    if (phase !== 'preparing') { readySince = null; adviceBase = null; return; }
+    if (selection.ready) { if (readySince === null || at - readyLast > 400) readySince = at; readyLast = at; }
+    const back = line.textContent.startsWith('손등');
+    if (back) readySince = null;
+    const tilted = selection.ready && readySince !== null && at - readySince > TILT_AFTER_MS;
+    if (tilted) { advise(TILTED); line.textContent && (line.textContent = ''); }
+    else if (back && prepareHint.textContent === TILTED) advise('');
+    // Report the check only once it has held for a moment, not on every lucky frame.
+    if (line.textContent && palmHold && at - palmHold.first < 150) line.textContent = '';
+};
+
 // ---------- hand lost: say so at once, also while the clip is moving ----------
 let missingSince = 0, warned = false;
 const baseOnRes = onRes;
@@ -346,7 +390,7 @@ function fitOf(hands) {
     const b = boxes.sort((p, q) => (q.x1 - q.x0) * (q.y1 - q.y0) - (p.x1 - p.x0) * (p.y1 - p.y0))[0];
     const w = b.x1 - b.x0, h = b.y1 - b.y0;
     if (h > .93 || w > .93) return 'big';
-    if (b.x0 < .02 || b.x1 > .98 || b.y0 < .02 || b.y1 > .98) return 'edge';
+    if (Math.min(b.x0, 1 - b.x1, b.y0, 1 - b.y1) < -.1) return 'edge';
     return w * h < UsabilitySelection.DEFAULTS.minArea * 1.15 ? 'small' : '';
 }
 if (on('fit')) {
@@ -356,10 +400,9 @@ if (on('fit')) {
         if (phase !== 'preparing' || !preparationReady) return;
         const next = fitOf(result.multiHandLandmarks);
         if (next !== fitState) { fitState = next; fitSince = at; }
-        const line = byId('trialStatus');
         // A short delay keeps the sentence from flickering between two states.
-        if (next && at - fitSince > (next === 'absent' ? 2500 : 500)) { if (line.textContent !== FIT[next]) line.textContent = FIT[next]; }
-        else if (!next && Object.values(FIT).includes(line.textContent)) line.textContent = '';
+        if (next && at - fitSince > (next === 'absent' ? 2500 : 500)) { if (!byId('trialStatus').textContent && (prepareHint.textContent !== TILTED || at - readyLast > 400)) advise(FIT[next]); }
+        else if (!next && Object.values(FIT).includes(prepareHint.textContent)) advise('');
     };
 }
 // ---------- track ----------
