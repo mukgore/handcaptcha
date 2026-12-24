@@ -355,8 +355,9 @@ function sampleVitals(points, capturedAt) {
     } catch {} // getImageData can throw on a tainted/not-yet-ready frame -- skip that sample
 }
 
-async function api(path, body) {
-    const r = await fetch(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body || {}) });
+// 응답이 오지 않으면 화면이 멈추지 않도록 기다리는 시간을 제한한다.
+async function api(path, body, waitMs = 10000) {
+    const r = await fetch(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(waitMs) });
     return { status: r.status, body: await r.json() };
 }
 
@@ -770,7 +771,7 @@ async function startChallenge(side, thumbRight) {
     prepareHint.textContent = '손바닥을 확인했어요.';
     selectedHand = side;
     try {
-        const { status, body } = await api('/api/challenge', { mode: MODE, thumbRight });
+        const { status, body } = await api('/api/challenge', { mode: MODE, thumbRight }, 60000);
         if (signal.aborted) return;
         if (status !== 200) throw new Error(body.error);
         challenge = body; sessionId = body.sessionId; rounds = body.totalRounds;
@@ -863,7 +864,7 @@ async function pollMatch(userLm) {
     lastPollAt = now; pollInFlight = true;
     const {signal} = operation;
     try {
-        const { status, body } = await api('/api/match', { sessionId, lm: userLm });
+        const { status, body } = await api('/api/match', { sessionId, lm: userLm }, 4000);
         if (signal.aborted || phase !== 'matching' || status === 429) return;
         if (status !== 200) { reportFailure('session_lost', VIDEO_LOAD_ERROR); return; }
         if (body.advanced) playRound();
