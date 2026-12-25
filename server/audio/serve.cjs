@@ -29,7 +29,7 @@ const sendJson = (res, status, body) => {
 // the scores go to the server log, so an attacker's claimed pass rate can be checked.
 const exportReport = process.env.AUDIO_EXPORT !== '0';
 const audio = createAudioRoutes({ issueToken, readJson, sendJson, exportReport,
-    onResult: exportReport ? null : ({ fit, ...result }) => console.log('[attempt]', JSON.stringify(result)) });
+    onResult: ({ fit, ...result }) => console.log('[attempt]', JSON.stringify(result)) });
 
 const server = http.createServer(async (req, res) => {
     try {

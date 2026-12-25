@@ -28,7 +28,7 @@ test('every gap sits inside one steady stroke that is audible beforehand', () =>
     for (let i = 0; i < 600; i++) {
         const [mode, dims] = VARIANTS[i % 4], m = sim.makeMotion(mode, dims, random);
         assert.equal(m.gaps.length, 2);
-        assert.ok(m.duration < 22);
+        assert.ok(m.duration < (mode === 'finger' ? 32 : 22));
         for (const [a, b] of m.gaps) {
             const speed = t => m.at(t + .1).map((v, d) => (v - m.at(t)[d]) / .1);
             const before = speed(a - .5);
@@ -112,7 +112,8 @@ for (const [mode, dims] of VARIANTS) test(`${mode} ${dims}D separates followers 
     };
     assert.ok(rate('person') >= .85);
     assert.ok(rate('person', { fps: 10 }) >= .75, 'slow phone');
-    if (mode === 'space') { // people hear direction, not exact position
+    if (mode === 'finger') assert.ok(rate('slow') >= .9, 'turns followed about a second late');
+    if (mode !== 'mix') { // people hear direction, not exact position
         assert.ok(rate('direction') >= .85);
         assert.ok(rate('directionFreeze') <= .15);
     }

@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { createMotion, createSpaceMotion } = require('./motion.cjs');
+const { motionFor } = require('./motion.cjs');
 const { render, cue } = require('./synth.cjs');
 const { createLimiter, clientKey, nameOf } = require('./limit.cjs');
 const { calibrate, score, report, validHand } = require('./score.cjs');
@@ -66,7 +66,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         const sessionId = crypto.randomBytes(16).toString('hex');
         // Comparison condition for CAPTCHA 1: cover the gaps with noise.
         const gap = mode === 'finger' && body.gap === 'noise' ? 'noise' : 'silence';
-        const s = { mode, gap, client, reader, motion: mode === 'space' ? createSpaceMotion(dims) : createMotion(dims, Math.random, { together: mode === 'mix' }), part: 0, committed: 0, frames: [],
+        const s = { mode, gap, client, reader, motion: motionFor(mode, dims), part: 0, committed: 0, frames: [],
             source: typeof body.source === 'string' ? body.source.slice(0, 64) : 'unknown',
             expires: Date.now() + TTL_MS };
         sessions.set(sessionId, s);

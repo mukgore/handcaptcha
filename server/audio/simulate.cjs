@@ -76,10 +76,10 @@ const followers = {
             return p.map((v, d) => clamp(.5 + gain * (v - .5) + .06 * Math.sin(wobble[d][0] + 6.28 * wobble[d][1] * t)));
         };
     },
-    // Modelled on the first real session: hears only which way each axis is
+    // Modelled on real sessions: hears only which way each axis is
     // moving, reacts late, and heads for the edge at their own speed.
-    direction(m, random, { attentive = 1 } = {}) {
-        const lag = .45 + .4 * random(), speed = .35 + .35 * random(), step = .02, path = [];
+    direction(m, random, { attentive = 1, late = .45 } = {}) {
+        const lag = late + .4 * random(), speed = .35 + .35 * random(), step = .02, path = [];
         const p = m.at(0).map(v => v + .1 * gaussian(random)), heading = Array(m.dims).fill(0);
         for (let t = 0; t < m.duration + 2; t += step) {
             const h = t - lag, gap = inGap(m, h);
@@ -89,6 +89,7 @@ const followers = {
         }
         return t => path[Math.min(path.length - 1, Math.round(t / step))].map(v => v + .02 * gaussian(random));
     },
+    slow: (m, random) => followers.direction(m, random, { late: .7 }), // as late as the slowest real turns
     directionFreeze: (m, random) => followers.direction(m, random, { attentive: 0 }),
     freeze: (m, random) => followers.person(m, random, { attentive: 0 }), // follows sound, stops in silence
     // Follows one of the movements and ignores the rest.
@@ -108,7 +109,7 @@ const followers = {
     extrapolate(m) { return t => { const g = inGap(m, t); if (!g) return m.at(t); const a = m.at(g[0] - .3), b = m.at(g[0] - .13); return b.map((v, d) => clamp(v + (v - a[d]) / .17 * (t - g[0] + .13))); }; },
 };
 
-const { createMotion, createSpaceMotion } = require('./motion.cjs');
+const { motionFor } = require('./motion.cjs');
 const { commitTimes } = require('./routes.cjs');
 function record(mode, m, follow, { fps = 24, random = Math.random, dropout = .03, tracker = true } = {}) {
     const commits = commitTimes(m), frames = [];
@@ -131,8 +132,7 @@ function record(mode, m, follow, { fps = 24, random = Math.random, dropout = .03
 
 // The motion each CAPTCHA really uses.
 function makeMotion(mode, dims, random) {
-    const m = mode === 'space' ? createSpaceMotion(dims, random) : createMotion(dims, random, { together: mode === 'mix' });
-    return { ...m, mode };
+    return { ...motionFor(mode, dims, random), mode };
 }
 
 module.exports = { makeMotion, rng, handShape, handAt, handMix, calibration, followers, record };

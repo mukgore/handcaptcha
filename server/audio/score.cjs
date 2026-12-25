@@ -6,7 +6,8 @@
 'use strict';
 const F = require('../../experiments/audio_common/features.js');
 
-const MAX_LAG = { finger: .9, space: 1.05, mix: .9 }, LAG_STEP = .03;
+const MAX_LAG = { finger: 1.2, space: 1.05, mix: .9 }, LAG_STEP = .03;
+const SETTLE = { finger: 1, space: 0, mix: 0 }; // seconds to find the first note, not scored
 const GAIN = [.6, 1.6], OFFSET = .35;
 const MIN_HEARD_MOVEMENT = .4;
 const MIN_FINGER_RANGE = 25;      // mean degrees between fist and open hand
@@ -14,7 +15,7 @@ const MIN_REACH = [.12, .09, .15]; // image widths; the last is log palm size
 const MIN_FPS = 5;
 // Set from the simulated people and bots in test.cjs, NOT from human data.
 const LIMITS = {
-    finger: { heard: .16, gap: .24, slope: .4 },
+    finger: { heard: .18, gap: .24, slope: .4 },
     space: { heard: .20, gap: .22, slope: .4 },
     mix: { heard: .16, gap: .24, slope: .3 }, // the worse of the two movements must meet these
 };
@@ -63,7 +64,7 @@ function calibrate(mode, dims, poses) {
         const weight = used.map(i => range[i] / total);
         fingers = { joints, weight, meanRange: total / used.length,
             opening: hand => joints(hand).reduce((s, v, i) => s + v * weight[i], 0) };
-        if (mode === 'finger') return { reader: { ...fingers, value: hand => [fingers.opening(hand)] } };
+        if (mode === 'finger') return { reader: { ...fingers, value: hand => [clamp(fingers.opening(hand), 0, 1)] } };
     }
     const lo = [], hi = [], axes = mode === 'mix' ? 1 : dims;
     for (let d = 0; d < axes; d++) {
@@ -105,7 +106,7 @@ function score(mode, motion, reader, frames) {
         const pairs = [];
         for (const f of seen) {
             const t = f.t - lag;
-            if (t >= 0 && t <= motion.duration && inGap(t) < 0) pairs.push([f.u, motion.at(t)]);
+            if (t >= SETTLE[mode] && t <= motion.duration && inGap(t) < 0) pairs.push([f.u, motion.at(t)]);
         }
         if (pairs.length < 15) continue;
         const fit = [];
@@ -129,7 +130,7 @@ function score(mode, motion, reader, frames) {
     // lot, so also ask how much of the audible movement was made on each axis.
     const heardMovement = best.fit.map(([g], d) => {
         const pairs = seen.map(f => [g * f.u[d], f.t - best.lag])
-            .filter(([, t]) => t >= 0 && t <= motion.duration && inGap(t) < 0).map(([u, t]) => [u, motion.at(t)[d]]);
+            .filter(([, t]) => t >= SETTLE[mode] && t <= motion.duration && inGap(t) < 0).map(([u, t]) => [u, motion.at(t)[d]]);
         const mu = F.mean(pairs.map(p => p[0])), mt = F.mean(pairs.map(p => p[1]));
         const asked = pairs.reduce((s, [, t]) => s + (t - mt) ** 2, 0);
         // The sound may never use this axis at all (3D uses two of the three).
@@ -144,7 +145,11 @@ function score(mode, motion, reader, frames) {
         const target = motion.at(t);
         const apply = (v, d) => best.fit[d][0] * v + best.fit[d][1];
         // Fingers are judged joint by joint; position is judged as a point.
-        const jointError = d => reader.joints(f.hand).reduce((s, v, i) => s + reader.weight[i] * Math.abs(apply(v, d) - target[d]), 0);
+        // Being ahead of the hidden finger movement is half an error: people
+        // hear which way it goes better than how fast.
+        const way = mode === 'finger' ? Math.sign(motion.at(motion.gaps[k][1])[0] - motion.at(motion.gaps[k][0])[0]) : 0;
+        const miss = v => (Math.sign(v) === way ? .5 : 1) * Math.abs(v);
+        const jointError = d => reader.joints(f.hand).reduce((s, v, i) => s + reader.weight[i] * miss(apply(clamp(v, 0, 1), d) - target[d]), 0);
         errors[k].push(mode === 'finger' ? [jointError(0)]
             : mode === 'mix' ? [Math.abs(apply(f.u[0], 0) - target[0]), jointError(1)]
             : [distance(f.u.map(apply), target)]);
@@ -156,10 +161,15 @@ function score(mode, motion, reader, frames) {
 
     // How much of the hidden movement was actually made: 1 = all of it, 0 = froze.
     // mix looks at each movement on its own; the others at the movement as a whole.
+    // A finger movement that already reached its end during the gap is complete.
+    const finished = mode === 'finger' ? moves.map((m, k) => {
+        const up = motion.at(motion.gaps[k][1])[0] > motion.at(motion.gaps[k][0])[0], end = F.median(m.slice(-3).map(p => p[0][0]));
+        return up ? end > .85 : end < .15;
+    }) : [];
     const tts = Array(dims).fill(1e-9), uts = Array(dims).fill(0);
-    for (const m of moves) for (let d = 0; d < dims; d++) {
+    for (const [k, m] of moves.entries()) for (let d = 0; d < dims; d++) {
         const mu = F.mean(m.map(p => p[0][d])), mt = F.mean(m.map(p => p[1][d]));
-        for (const [u, t] of m) { tts[d] += (t[d] - mt) ** 2; uts[d] += (u[d] - mu) * (t[d] - mt); }
+        for (const [u, t] of m) { tts[d] += (t[d] - mt) ** 2; uts[d] += finished[k] ? (t[d] - mt) ** 2 : (u[d] - mu) * (t[d] - mt); }
     }
     const sum = v => v.reduce((a, b) => a + b, 0), slopes = uts.map((v, d) => v / tts[d]);
     const slope = mode === 'mix' ? Math.min(...slopes) : sum(uts) / sum(tts), limit = LIMITS[mode];

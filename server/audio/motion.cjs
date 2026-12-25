@@ -1,5 +1,5 @@
 // Random target motion for one attempt: D values in [0,1] over time.
-//   finger: [opening]            0 = fist, 1 = open hand
+//   finger: [opening]            0 = fist, 1 = open hand   (createFingerMotion)
 //   space:  [x, y] or [x, y, nearness]   (createSpaceMotion)
 //   mix:    [x, opening]
 //
@@ -11,6 +11,7 @@
 const GAP = 1.7;
 const LEAD = [.8, 1.05];  // audible part of the stroke before the gap
 const SPACE_GAP = 1.8;
+const FINGER_GAP = 2.2;   // leaves .5 s to judge for someone who follows a second late
 const TAIL = .4;          // stroke left after the gap
 const SMOOTH = .24;       // corners are rounded over this window (seconds)
 
@@ -115,4 +116,31 @@ function createSpaceMotion(dims, random = Math.random) {
     return tabulate(knots, gaps, dims);
 }
 
-module.exports = { createMotion, createSpaceMotion };
+// Finger motion. Three recordings of one real person (2026-12-25) showed the same
+// thing for pitch: turns were followed .7-1.1 s late, a turn in the middle was
+// overshot to a full fist or open hand, and without rests the delay piled up.
+// So: go all the way each time, rest at each end, and hold the first note long
+// enough to find it (score.cjs does not count that first second).
+function createFingerMotion(random = Math.random) {
+    const between = (a, b) => a + (b - a) * random();
+    const knots = [{ t: 0, p: [random() < .5 ? between(0, .05) : between(.95, 1)] }], gaps = [];
+    const add = (duration, v) => knots.push({ t: knots.at(-1).t + duration, p: [v] });
+    // Short and long rests make attempts unlike each other, so replaying an old answer fails.
+    const rest = () => add(random() < .5 ? between(.7, 1) : between(1.9, 2.5), knots.at(-1).p[0]);
+    const move = duration => { add(duration, knots.at(-1).p[0] < .5 ? between(.95, 1) : between(0, .05)); rest(); };
+    add(between(1.4, 1.9), knots[0].p[0]);
+    // At least one full audible move first, to settle this person's own delay.
+    for (const [least, most] of [[1, 3], [0, 1]]) {
+        for (let n = least + Math.floor((most - least + 1) * random()); n > 0; n--) move(between(1.2, 2.2));
+        const lead = between(1.1, 1.4), start = knots.at(-1).t + lead;
+        gaps.push([start, start + FINGER_GAP]);
+        move(lead + FINGER_GAP + TAIL);
+    }
+    return tabulate(knots, gaps, 1);
+}
+
+// The motion each CAPTCHA uses.
+const motionFor = (mode, dims, random = Math.random) => mode === 'finger' ? createFingerMotion(random)
+    : mode === 'space' ? createSpaceMotion(dims, random) : createMotion(dims, random, { together: true });
+
+module.exports = { motionFor };
