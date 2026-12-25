@@ -156,8 +156,39 @@ function segmentRampSignature(segFrames, baseSeg) {
     return { early, late, ramp: early - late };
 }
 
+// Advisory-only, not a pass/fail gate: how the hand's joint angles moved together
+// with the clip's over the whole session. corr is the shape agreement (-1..1),
+// gain the share of the clip's movement that was reproduced. Movement is taken
+// around each clip's own average pose; the cross-clip segment is left out.
+// Collected so a limit can be studied on enough people first. null = not enough data.
+function motionFollow(segments, keyframes) {
+    const angles = lm => AT.map(([p,j,d]) => ang(lm[p], lm[j], lm[d]));
+    const byClip = new Map();
+    for (const seg of segments) {
+        const from = keyframes[seg.fromKf], to = keyframes[seg.toKf];
+        if (!from || !to || from.clipId !== to.clipId) continue;
+        const user = (seg.frames || []).filter(f => f.lm).map(f => angles(f.lm));
+        const clip = from.allBaseLm.slice(from.frameIdx, to.frameIdx+1).map(angles);
+        if (user.length < 3 || clip.length < 2) continue;
+        const g = byClip.get(from.clipId) || { user: [], clip: [] };
+        clip.forEach((c, t) => {
+            const x = t/(clip.length-1)*(user.length-1), lo = Math.floor(x), hi = Math.min(lo+1, user.length-1), f = x-lo;
+            g.user.push(user[lo].map((v, i) => v*(1-f) + user[hi][i]*f));
+            g.clip.push(c);
+        });
+        byClip.set(from.clipId, g);
+    }
+    let both = 0, uu = 0, cc = 0;
+    for (const g of byClip.values()) for (let i = 0; i < AT.length; i++) {
+        const mu = g.user.reduce((s, r) => s+r[i], 0)/g.user.length, mc = g.clip.reduce((s, r) => s+r[i], 0)/g.clip.length;
+        g.clip.forEach((r, t) => { const u = g.user[t][i]-mu, c = r[i]-mc; both += u*c; uu += u*u; cc += c*c; });
+    }
+    const corr = both/Math.sqrt(uu*cc), gain = both/cc;
+    return Number.isFinite(corr) && Number.isFinite(gain) ? { corr, gain } : null;
+}
+
 module.exports = {
     THRESHOLD, W2, MX, MATCH_ANGLE_THRESH, AT, LN, MIN_SUBMETRIC_A,
-    isMatch, findKeyframes, computeScores, fingerprintSegment, segmentRampSignature,
+    isMatch, findKeyframes, computeScores, fingerprintSegment, segmentRampSignature, motionFollow,
     angleErr, ppSingle, // exported for server/transitions.cjs's pose-distance splice search
 };
