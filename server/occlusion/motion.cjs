@@ -2,7 +2,7 @@
 // AI 공격 시험에 쓴 생성기와 같은 규격이다: 80x80, 15fps, 56프레임(3.7초).
 'use strict';
 const crypto = require('crypto');
-const T = 56, N = 80, FPS = 15;
+const N = 80, FPS = 15;
 // 손가락별 [시작 관절 번호, 뿌리 위치, 마디 길이, 벌림각, 벌림 계수, 굽힘 단위(도), 굵기]
 const FINGERS = [
     [1, [-33, -84, 8], [56, 38, 33], -.94, -.9, [9, 15, 9], 14],
@@ -26,9 +26,9 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const rad = d => d * Math.PI / 180;
 const ease = u => u ** 3 * (10 - 15 * u + 6 * u * u);
 
-// 자세 3~5개를 뽑아 부드럽게 잇는다. 굽힘 0(폄)~3.6(주먹).
-function flexion() {
-    const K = int(3, 6), base = rnd() < .5 ? (rnd() < .5 ? .3 : 3) : uni(.1, 3.4);
+// 자세를 뽑아 부드럽게 잇는다. 굽힘 0(폄)~3.6(주먹). easy: 자세를 4개로 고정하고 자세마다 분명히 멈춘다.
+function flexion(T, easy) {
+    const K = easy ? 4 : int(3, 6), base = rnd() < .5 ? (rnd() < .5 ? .3 : 3) : uni(.1, 3.4);
     const poses = [[0, 1, 2, 3, 4].map(() => base + gauss(.2))];
     while (poses.length < K) {
         const prev = poses[poses.length - 1]; let next;
@@ -42,7 +42,7 @@ function flexion() {
         }
         poses.push(next.map(v => clamp(v, 0, 3.6)));
     }
-    const seg = Array.from({ length: K - 1 }, () => uni(.6, 1.4)), hold = Array.from({ length: K }, () => uni(0, .5));
+    const seg = Array.from({ length: K - 1 }, () => easy ? uni(1, 1.3) : uni(.6, 1.4)), hold = Array.from({ length: K }, () => easy ? uni(.5, .8) : uni(0, .5));
     const total = [...seg, ...hold].reduce((a, b) => a + b);
     return Array.from({ length: T }, (_, f) => {
         let t = f / (T - 1) * total, k = 0;
@@ -54,6 +54,7 @@ function flexion() {
 
 // 굽힘 → 화면 좌표. 부를 때마다 손 비율, 시점, 크기, 기울기를 새로 뽑는다.
 function project(flex, n, thumbRight) {
+    const T = flex.length;
     const L = FINGERS.map(() => 1 + gauss(.05)), yaw = rad(uni(-8, 8)), pitch = -.3 + rad(uni(-10, 10));
     const fan = rad(uni(-2, 8)), twist = uni(-.1, .15), sc = n / 300 * uni(.75, 1.1), rot = rad(uni(-15, 15));
     const u = n / 80, ox = n * uni(.45, .55), oy = n * uni(.78, .88);
@@ -71,7 +72,7 @@ function project(flex, n, thumbRight) {
                 p[b + s + 1] = [x, y, z];
             }
         });
-        const t = f / (T - 1), w = Math.sin(2 * Math.PI * t * freq);
+        const t = T > 1 ? f / (T - 1) : 0, w = Math.sin(2 * Math.PI * t * freq);
         const dx = ox + drift[0] * t + sway[0] * w, dy = oy + drift[1] * t + sway[1] * w;
         return p.map(([x, y0, z]) => {
             const y = y0 + 114, xx = Math.cos(yaw) * x + Math.sin(yaw) * z, zz = Math.cos(yaw) * z - Math.sin(yaw) * x;
@@ -133,24 +134,27 @@ function gray(P, sc, n, skin = 205, bg = 95) {
 
 // ===== 가림 =====
 const mean = (P, ids) => ids.reduce((a, i) => [a[0] + P[i][0] / ids.length, a[1] + P[i][1] / ids.length], [0, 0]);
-const wave = lo => { const w = lo + 1.2 * rnd(), h = rnd(); return f => Math.sin(2 * Math.PI * (f / (T - 1) * w + h)); };
+const wave = (lo, T) => { const w = lo + 1.2 * rnd(), h = rnd(); return f => Math.sin(2 * Math.PI * (f / (T - 1) * w + h)); };
 // 원 두 개. 위치와 크기는 동작 전체의 평균에서만 정하고 그 뒤로는 손과 무관하게 움직인다.
-function twoCircles(frames) {
+function twoCircles(frames, small, large) {
+    const T = frames.length;
     const base = frames.map(P => {
         const M = mean(P, [1, 5, 9, 13, 17]), W = P[0], k = .975;
         return [W[0] + k * (M[0] - W[0]), W[1] + k * (M[1] - W[1]), k * Math.hypot(M[0] - W[0], M[1] - W[1])];
     });
     const avg = g => frames.reduce((s, _, f) => s + g(f), 0) / T;
-    const big = Math.max(...base.map(c => c[2])) * 1.12, cx = avg(f => base[f][0]), cy = avg(f => base[f][1]), r = avg(f => base[f][2]);
+    const big = Math.max(...base.map(c => c[2])) * large, cx = avg(f => base[f][0]), cy = avg(f => base[f][1]), r = avg(f => base[f][2]);
     const wx = avg(f => frames[f][0][0]), wy = avg(f => frames[f][0][1]), mx = avg(f => frames[f][9][0]), my = avg(f => frames[f][9][1]);
-    const [a, b, s, c, d] = [wave(.4), wave(.4), wave(.6), wave(.5), wave(.5)];
-    return frames.map((_, f) => [
+    const [a, b, s, c, d] = [.4, .4, .6, .5, .5].map(lo => wave(lo, T));
+    const all = frames.map((_, f) => [
         [cx + 3.5 * a(f), cy + 3.5 * b(f), big * (1 + .06 * s(f))],
-        [wx + (mx - wx) * 1.75 + c(f) * .9 * r, wy + (my - wy) * 1.75 + d(f) * .32 * r, r * .55],
+        [wx + (mx - wx) * 1.75 + c(f) * .9 * r, wy + (my - wy) * 1.75 + d(f) * .32 * r, r * small],
     ]);
+    return small ? all : all.map(c => c.slice(0, 1));
 }
 // 완전 가림 0.8초: 손끝이 가장 빠르게 움직이는 구간 부근. 처음과 끝은 피한다.
-function blackout(frames, len = 12) {
+function blackout(frames, len) {
+    const T = frames.length;
     const p = frames.map(normalize), v = p.map((q, f) => f + 1 < T ? TIPS.reduce((s, i) => s + Math.hypot(p[f + 1][i][0] - q[i][0], p[f + 1][i][1] - q[i][1]), 0) : 0);
     const sums = []; for (let s = 0; s + len <= T; s++) sums.push(v.slice(s, s + len).reduce((a, b) => a + b));
     const top = Math.max(...sums); let best = 5, bv = -1;
@@ -202,16 +206,18 @@ function normalize(P) {
 }
 
 const MODES = {
-    dots: { kind: 'bits', flip: .16, life: .3 },
-    gray: { kind: 'gray' },
+    // frames: 길이, large: 큰 원 크기, small: 작은 원 크기(0이면 없음), black: 완전 가림 프레임 수, maxLag: 허용하는 반응 지연(프레임), threshold: 통과선
+    dots: { kind: 'bits', frames: 56, large: 1.12, small: .55, black: 12, maxLag: 8, threshold: .5, flip: .16, life: .3 },
+    gray: { kind: 'gray', frames: 90, easy: true, large: 1.12, small: 0, black: 12, maxLag: 22, threshold: .3 },
 };
 const PREVIEW_N = 200;
 /** 문제 하나. frames와 blackout은 서버만 쓰고, video와 preview만 내보낸다. */
-function makeRound(mode, thumbRight) {
-    const flex = flexion(), { frames, sc } = project(flex, N, thumbRight), circles = twoCircles(frames), black = blackout(frames), m = MODES[mode];
+function makeRound(mode, thumbRight, change = {}) { // change: 공격 시험에서 조건을 바꿔 볼 때만 쓴다
+    const m = { ...MODES[mode], ...change }, flex = flexion(m.frames, m.easy), { frames, sc } = project(flex, N, thumbRight);
+    const circles = twoCircles(frames, m.small, m.large), black = blackout(frames, m.black);
     const video = m.kind === 'bits' ? dotVideo(frames.map(P => silhouette(P, sc, N)), circles, black, m) : grayVideo(frames, sc, circles, black);
     // 시작 자세 그림은 같은 굽힘을 '다른 손'(비율, 시점, 크기가 다름)으로 그린다.
     const start = project(flex.slice(0, 1), PREVIEW_N, thumbRight);
-    return { frames, blackout: black, circles, video, kind: m.kind, startPose: start.frames[0], preview: Buffer.from(gray(start.frames[0], start.sc, PREVIEW_N)) };
+    return { frames, blackout: black, circles, maxLag: m.maxLag, threshold: m.threshold, video, kind: m.kind, startPose: start.frames[0], preview: Buffer.from(gray(start.frames[0], start.sc, PREVIEW_N)) };
 }
-module.exports = { makeRound, normalize, MODES, T, N, FPS, PREVIEW_N };
+module.exports = { makeRound, normalize, MODES, N, FPS, PREVIEW_N };

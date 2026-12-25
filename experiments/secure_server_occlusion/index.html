@@ -132,7 +132,7 @@
             <p class="credits-copyright">© 2026 조영준</p>
             <section class="credits-guide" aria-labelledby="creditsGuideTitle">
                 <h3 id="creditsGuideTitle">지금 버전 해보기</h3>
-                <p><strong>카메라 켜고 준비하기</strong>를 누르고 손바닥을 보여 주세요. 시작 자세 그림과 같은 자세를 만들면 영상이 시작됩니다. 영상은 2개이고, 각각 약 4초입니다.</p>
+                <p><strong>카메라 켜고 준비하기</strong>를 누르고 손바닥을 보여 주세요. 시작 자세 그림과 같은 자세를 만들면 영상이 시작됩니다. 영상은 2개입니다.</p>
                 <p id="guideMode"></p>
             </section>
             <section aria-labelledby="serverNoteTitle">
@@ -507,8 +507,9 @@ function showReview(result) {
     };
     seek.oninput = () => { pause(); draw(); };
     byId('reviewShift').onchange = draw;
-    graph.onclick = e => { pause(); seek.value = Math.round(e.offsetX / graph.clientWidth * 55); draw(); };
+    graph.onclick = e => { pause(); seek.value = Math.round(e.offsetX / graph.clientWidth * (result.review[tab].answer.length - 1)); draw(); };
     tabs.forEach((b, i) => { b.onclick = () => { pause(); tab = i; seek.value = 0; draw(); }; });
+    seek.max = result.review[0].answer.length - 1;
     byId('reviewVideo').style.imageRendering = 'pixelated';
     draw();
 }
@@ -1005,9 +1006,9 @@ retryButton.addEventListener('click', () => {
     if (phase === 'video_error') prepareChallenge();
 });
 byId('modeBadge').textContent = MODE === 'gray' ? '가림 강화판 · 회색 손' : '가림 강화판 · 점 영상';
-byId('guideMode').textContent = MODE === 'gray' ? '큰 원과 작은 원이 손을 가리고, 중간에 0.8초 동안 화면 전체가 가려집니다.'
-    : '영상은 점으로만 이루어져 있습니다. 주변과 다르게 흐르는 점들이 손입니다. 중간에 0.8초 동안 화면 전체가 까매집니다.';
-byId('modeLink').textContent = MODE === 'gray' ? '점 영상 버전으로 바꾸기 (AI 공격에 가장 강함)' : '회색 손 버전으로 바꾸기 (같은 가림, 점 영상 없음)';
+byId('guideMode').textContent = MODE === 'gray' ? '영상은 약 6초이고 자세 4개를 천천히 거칩니다. 자세마다 잠깐 멈추며, 1초쯤 늦게 따라 해도 괜찮습니다. 중간에 화면 전체가 잠깐 가려집니다.'
+    : '영상은 약 4초이고 점으로만 이루어져 있습니다. 주변과 다르게 흐르는 점들이 손입니다. 중간에 0.8초 동안 화면 전체가 까매집니다.';
+byId('modeLink').textContent = MODE === 'gray' ? '점 영상 버전으로 바꾸기 (AI 공격에 가장 강함)' : '회색 손 버전으로 바꾸기 (더 쉬움)';
 byId('modeLink').href = MODE === 'gray' ? '/' : '/gray';
 const trackingWatchdog = setInterval(() => {
     if (isSelectingHand() && handSelector.state === 'selected' &&

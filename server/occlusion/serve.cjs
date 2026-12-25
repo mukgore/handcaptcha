@@ -10,8 +10,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { makeRound, MODES, T, N, FPS, PREVIEW_N } = require('./motion.cjs');
-const { scoreRound, reviewRound, THRESHOLD } = require('./scoring.cjs');
+const { makeRound, MODES, N, FPS, PREVIEW_N } = require('./motion.cjs');
+const { scoreRound, reviewRound } = require('./scoring.cjs');
 const { isMatch } = require('../scoring.cjs');
 const { issueToken, consumeToken } = require('../sessions.cjs');
 const { computeVitalsAdvisory } = require('../vitals.cjs');
@@ -60,7 +60,7 @@ function challenge(body, res) {
     const id = crypto.randomBytes(16).toString('hex');
     const session = { id, mode: Object.hasOwn(MODES, body.mode) ? body.mode : DEFAULT_MODE, thumbRight: body.thumbRight === true, results: [], reviews: [], expiresAt: Date.now() + SESSION_TTL_MS };
     openRound(session); sessions.set(id, session);
-    send(res, 200, { sessionId: id, mode: session.mode, kind: session.round.kind, totalRounds: ROUNDS, frames: T, size: N, fps: FPS, round: publicRound(session) });
+    send(res, 200, { sessionId: id, mode: session.mode, kind: session.round.kind, totalRounds: ROUNDS, frames: session.round.video.length, size: N, fps: FPS, round: publicRound(session) });
 }
 
 // 시작 자세 확인. 점수에는 들어가지 않으므로 오래 맞지 않으면 그냥 시작한다.
@@ -81,7 +81,7 @@ function stream(session, req, res) {
     if (session.state !== 'ready') return send(res, 409, { error: 'not_ready' });
     session.state = 'playing'; session.startedAt = Date.now();
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
-    const { video } = session.round; let f = 0, timer = null;
+    const { video } = session.round, T = video.length; let f = 0, timer = null;
     const tick = () => {
         while (f < T && Date.now() - session.startedAt >= f * 1000 / FPS) { res.write(`data: ${JSON.stringify({ f, d: video[f].toString('base64') })}\n\n`); f++; }
         if (f >= T) { res.write('event: end\ndata: {}\n\n'); return res.end(); }
@@ -105,14 +105,14 @@ function track(session, body, res) {
 }
 
 function finish(session, body, res) {
-    if (session.state !== 'playing' || Date.now() - session.startedAt < T * 1000 / FPS) return send(res, 409, { error: 'not_finished' });
+    if (session.state !== 'playing' || Date.now() - session.startedAt < session.round.video.length * 1000 / FPS) return send(res, 409, { error: 'not_finished' });
     const r = scoreRound(session.round, session.samples);
     session.reviews.push(reviewRound(session.round, session.samples));
-    session.results.push({ score: r.score, strict: r.strict, samples: r.samples, late: session.late, passed: r.score !== null && r.score >= THRESHOLD });
+    session.results.push({ score: r.score, strict: r.strict, samples: r.samples, late: session.late, passed: r.score !== null && r.score >= session.round.threshold });
     if (session.results.length < ROUNDS) { openRound(session); return send(res, 200, { done: false, round: publicRound(session) }); }
     sessions.delete(session.id);
     const passed = session.results.every(x => x.passed);
-    const out = { done: true, passed, mode: session.mode, threshold: THRESHOLD, rounds: session.results, review: session.reviews, advisory: { vitals: computeVitalsAdvisory(body.vitalSamples) } };
+    const out = { done: true, passed, mode: session.mode, threshold: MODES[session.mode].threshold, rounds: session.results, review: session.reviews, advisory: { vitals: computeVitalsAdvisory(body.vitalSamples) } };
     if (passed) out.token = issueToken(session.id);
     send(res, 200, out);
 }

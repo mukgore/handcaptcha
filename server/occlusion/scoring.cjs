@@ -1,10 +1,8 @@
 // 움직임 점수: 1 = 원본과 같음, 0 = 가만히 있는 손과 같음, 음수 = 가만히 있는 것보다 나쁨.
 // 기존 가중합 점수는 정지한 손도 통과할 수 있어 쓰지 않는다. AI 공격 시험에 쓴 식과 같다.
 'use strict';
-const { normalize, T, N, FPS } = require('./motion.cjs');
+const { normalize, N, FPS } = require('./motion.cjs');
 const JOINTS = [4, 8, 12, 16, 20, 6, 10, 14, 18, 3]; // 손끝 5개와 중간 관절
-const THRESHOLD = .5;   // 시험 전에 고정한 통과선
-const MAX_LAG = 8;      // 허용하는 반응 지연(프레임) = 0.53초
 const REVIEW_LAG = 22;  // 다시 보기에서만 살펴보는 지연 = 1.47초. 판정에는 쓰지 않는다
 const MIN_SAMPLES = 12;
 
@@ -26,7 +24,8 @@ function resample(samples, count) { // 영상 시각 0, 1/15, ... 에 맞춰 직
 }
 
 /** samples: [{t: 영상 시각(초), lm: 21개 [x, y]}] → {score, strict, lag: 점수를 낸 지연(프레임), errors: 그때 프레임별 오차} */
-function scoreRound(round, samples, maxLag = MAX_LAG) {
+function scoreRound(round, samples, maxLag = round.maxLag) {
+    const T = round.frames.length;
     if (samples.length < MIN_SAMPLES) return { score: null, strict: null, samples: samples.length };
     const side = P => Math.sign(P[17][0] - P[5][0]), target = Math.sign(round.frames.reduce((s, P) => s + side(P), 0));
     const mirrored = Math.sign(samples.reduce((s, x) => s + side(x.lm), 0)) !== target; // 카메라 좌우 반전은 점수에 영향을 주지 않는다
@@ -39,7 +38,7 @@ function scoreRound(round, samples, maxLag = MAX_LAG) {
     if (used.length < 3) used = JOINTS.map((_, j) => j).sort((x, y) => size[y] - size[x]).slice(0, 3);
     const ref = b.reduce((s, p) => s + used.reduce((a, j) => a + Math.hypot(...p[j]), 0), 0) / T;
     // strict: 전체 4등분과 완전 가림 구간 가운데 가장 나쁜 구간의 점수
-    const windows = [0, 1, 2, 3].map(i => [i * T / 4, (i + 1) * T / 4]).concat([round.blackout]);
+    const windows = [0, 1, 2, 3].map(i => [Math.floor(i * T / 4), Math.floor((i + 1) * T / 4)]).concat([round.blackout]);
     let score = -Infinity, strict = -Infinity, best = 0, errors = [];
     for (let lag = 0; lag <= maxLag; lag++) {
         const part = user.slice(lag, lag + T), u = part.map(center(part));
@@ -64,4 +63,4 @@ function reviewRound(round, samples) {
         judged: at(judged), relaxed: at(scoreRound(round, samples, REVIEW_LAG)), // relaxed: 지연을 1.47초까지 허용했다면
     };
 }
-module.exports = { scoreRound, reviewRound, THRESHOLD, MAX_LAG };
+module.exports = { scoreRound, reviewRound };
