@@ -386,19 +386,80 @@ async function api(path, body, signal) {
     return { status: r.status, body: await r.json() };
 }
 
-// Warm the browser's HTTP cache for the whole pool as soon as the page
-// loads, so the cross-clip transition later in the session finds the new
-// clip's video already fetched instead of starting the network request at
-// the worst possible moment. Safe in bulk because every pool .mp4 is
-// already independently public at /video/<file> regardless of session
-// state (server/index.cjs's handlePoolVideos doc comment); this reveals
-// nothing about which two clips THIS session drew.
-(async () => {
+// Clips are downloaded whole and played from memory, so a slow or dropped line can
+// no longer blank the video in the middle of a session. Downloading all of them at
+// once used to starve the one clip the person was waiting for: now the pool is
+// fetched one at a time, and a clip that is needed goes first. Every pool .mp4 is
+// already public at /video/<file>, so this reveals nothing about THIS session.
+const CLIP_STALL_MS = [5000, 8000, 12000]; // no new bytes for this long: drop it and ask again
+const clipUrls = new Map(), clipLoads = new Map();
+let neededClips = 0, idleLoad = null;
+
+async function downloadClip(file, stallMs, control) {
+    let timer;
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => control.abort(new Error('Clip download stalled')), stallMs); };
+    alive();
     try {
-        const r = await fetch('/api/pool-videos');
-        const { videoFiles } = await r.json();
-        videoFiles.forEach(file => fetch('/video/' + encodeURIComponent(file)).then(r => r.blob()).catch(() => {}));
-    } catch {}
+        const r = await fetch('/video/' + encodeURIComponent(file), { signal: control.signal });
+        if (!r.ok) throw new Error('Clip download failed: ' + r.status);
+        if (!r.body) return await r.blob();
+        const reader = r.body.getReader(), parts = [];
+        for (let part = await reader.read(); !part.done; part = await reader.read()) { alive(); parts.push(part.value); }
+        return new Blob(parts, { type: 'video/mp4' });
+    } finally { clearTimeout(timer); }
+}
+
+function loadClip(file, idle = false) {
+    if (clipUrls.has(file)) return Promise.resolve(clipUrls.get(file));
+    const running = clipLoads.get(file);
+    if (running) {
+        if (!idle) running.idle = false; // it is needed now: do not give way to others any more
+        return running.promise;
+    }
+    const load = { idle, control: null };
+    load.promise = (async () => {
+        for (let attempt = 0; ; attempt++) {
+            load.control = new AbortController();
+            try {
+                const url = URL.createObjectURL(await downloadClip(file, CLIP_STALL_MS[attempt], load.control));
+                clipUrls.set(file, url);
+                return url;
+            } catch (error) {
+                if (load.idle || attempt === CLIP_STALL_MS.length - 1) throw error;
+                await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+            }
+        }
+    })().finally(() => clipLoads.delete(file));
+    clipLoads.set(file, load);
+    return load.promise;
+}
+
+// Resolves to a playable address; the plain URL is the last resort.
+async function needClip(file) {
+    neededClips++;
+    if (idleLoad && idleLoad !== file) {
+        const other = clipLoads.get(idleLoad);
+        if (other?.idle) other.control.abort();
+    }
+    try { return await loadClip(file); }
+    catch { return '/video/' + encodeURIComponent(file); }
+    finally { neededClips--; }
+}
+
+(async () => {
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    let files = [];
+    for (let attempt = 0; attempt < 3 && !files.length; attempt++) {
+        try { files = (await (await fetch('/api/pool-videos')).json()).videoFiles; } catch { await pause(2000); }
+    }
+    for (let failures = 0; failures < 10;) {
+        const file = files.find(f => !clipUrls.has(f));
+        if (!file) return;
+        if (neededClips) { await pause(200); continue; }
+        idleLoad = file;
+        try { await loadClip(file, true); } catch { if (!neededClips) { failures++; await pause(1000); } }
+        idleLoad = null;
+    }
 })();
 
 function updateProgress(step) {
@@ -555,7 +616,7 @@ function withMediaTimeout(promise, signal) {
     });
 }
 
-function waitForMedia(video, ready, signal) {
+function waitForMedia(video, ready, signal, limitMs = MEDIA_TIMEOUT_MS) {
     return new Promise((resolve, reject) => {
         const events = ['loadedmetadata', 'loadeddata', 'canplay', 'seeked', 'playing', 'error'];
         const finish = error => {
@@ -570,7 +631,7 @@ function waitForMedia(video, ready, signal) {
             if (video.error) finish(video.error);
             else if (ready()) finish();
         };
-        const timeout = setTimeout(() => finish(new Error('Media readiness timed out')), MEDIA_TIMEOUT_MS);
+        const timeout = setTimeout(() => finish(new Error('Media readiness timed out')), limitMs);
         events.forEach(event => video.addEventListener(event, check));
         signal.addEventListener('abort', abort, {once: true});
         if (signal.aborted) abort();
@@ -635,7 +696,7 @@ function reportFailure(reason, text, reconnect = false) {
         rvErrorCode: rv.error ? rv.error.code : null,
         rvErrorMessage: rv.error ? rv.error.message : null,
         rvNetworkState: rv.networkState, rvReadyState: rv.readyState,
-        rvCurrentTime: rv.currentTime, rvSrc: rv.src,
+        rvCurrentTime: rv.currentTime, rvFile: rv.dataset.file,
     }));
     cancelOperation();
     clearFeedbackAttention();
@@ -770,16 +831,36 @@ function startTracking(stream) {
     animId = requestAnimationFrame(loop);
 }
 
+const SEEK_LIMIT_MS = [5000, 8000, MEDIA_TIMEOUT_MS];
 async function seekKeyframe(kf, signal) {
+    const file = kf.videoFile;
     rv.pause();
-    const src = '/video/' + kf.videoFile;
-    if (!rv.src.endsWith(src) || rv.error) {
-        rv.src = src;
-        rv.load();
+    for (let attempt = 0; ; attempt++) {
+        const limit = SEEK_LIMIT_MS[attempt];
+        if (attempt || rv.dataset.file !== file || rv.error) {
+            if (attempt && clipUrls.has(file)) { // the stored copy did not play: fetch a fresh one
+                URL.revokeObjectURL(clipUrls.get(file));
+                clipUrls.delete(file);
+            }
+            const url = attempt === SEEK_LIMIT_MS.length - 1 ? '/video/' + encodeURIComponent(file) : await needClip(file);
+            signal.throwIfAborted();
+            rv.dataset.file = file;
+            rv.src = url;
+            rv.load();
+            // Some phones decode nothing until playback has started once.
+            if (attempt) await Promise.race([rv.play().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1500))]);
+            signal.throwIfAborted();
+            rv.pause();
+        }
+        try {
+            await waitForMedia(rv, () => rv.readyState >= 1, signal, limit);
+            if (Math.abs(rv.currentTime - kf.time) > .001) rv.currentTime = kf.time;
+            await waitForMedia(rv, () => rv.readyState >= 2 && !rv.seeking, signal, limit);
+            return;
+        } catch (error) {
+            if (signal.aborted || attempt === SEEK_LIMIT_MS.length - 1) throw error;
+        }
     }
-    await waitForMedia(rv, () => rv.readyState >= 1, signal);
-    if (Math.abs(rv.currentTime - kf.time) > .001) rv.currentTime = kf.time;
-    await waitForMedia(rv, () => rv.readyState >= 2 && !rv.seeking, signal);
 }
 
 async function prepareChallenge(hint = PALM_HINT) {
@@ -867,6 +948,7 @@ async function startChallenge(side) {
         revealed = new Array(totalKeyframes).fill(null);
         revealed[0] = body.current;
         kfIdx = 0;
+        needClip(body.current.videoFile); // download while the instructions are being read
 
         await waitForGuide(PALM_EXAMPLE_MS, signal);
         if (signal.aborted) return;
@@ -876,7 +958,10 @@ async function startChallenge(side) {
         prepareHint.textContent = MASK_HINT;
         await waitForGuide(MASK_INSTRUCTION_MS, signal);
         if (signal.aborted) return;
-        await seekKeyframe(revealed[0], signal);
+        const late = setTimeout(() => {
+            if (!signal.aborted) prepareHint.textContent = '영상을 불러오고 있어요. 잠시만 기다려 주세요.';
+        }, 700);
+        try { await seekKeyframe(revealed[0], signal); } finally { clearTimeout(late); }
         if (signal.aborted) return;
         showTarget(0);
         setMotionStatus('waiting');
@@ -1060,6 +1145,8 @@ function onRes(result, capturedAt) {
     pollMatch(userLm);
 }
 
+// Loading once inside a tap lets iPhones play this video later without another tap.
+cameraButton.addEventListener('click', () => { if (!rv.src) rv.load(); });
 cameraButton.addEventListener('click', connectCamera);
 creditsButton.addEventListener('click', () => {
     creditsDialog.showModal();

@@ -22,6 +22,7 @@ module.exports = out => {
         ['응답 하나가 9초 늦어도 5초 안에 회복', v => { const a = R(v, 'stall'), n = R(v, 'normal'); return [!!a.finished && a.seconds - n.seconds <= 5, a.finished ? `+${(a.seconds - n.seconds).toFixed(1)}초` : '못 끝냄']; }],
         ['응답 하나가 끝내 안 와도 완료', v => [!!R(v, 'hang').passed, R(v, 'hang').passed ? s(R(v, 'hang').seconds * 1000) : '영원히 멈춤']],
         ['모든 응답이 2초씩 늦어도 완료', v => [!!R(v, 'slowLine').passed, R(v, 'slowLine').passed ? s(R(v, 'slowLine').seconds * 1000) : '못 끝냄']],
+        ...[['videoHang', '영상 요청에 답이 없어도 완료'], ['videoBroken', '받은 영상이 깨져도 완료'], ['slowNet', '느린 인터넷(1.5Mbps)에서도 완료']].map(([k, t]) => [t, v => [!!R(v, k).passed, R(v, k).passed ? s(R(v, k).seconds * 1000) : '못 끝냄']]),
         ['손 인식 준비가 길면 기다리라고 안내', v => { const x = R(v, 'slowModel').waitNotice; return [x !== null && x !== undefined && x <= 4000, s(x)]; }],
         ['문제 받기가 늦으면 5초 안에 안내', v => { const x = R(v, 'slowServer').waitNotice; return [x !== null && x !== undefined && x <= 5000, s(x)]; }],
         ['다른 사람 손이 있어도 완료', v => [!!R(v, 'second').passed, R(v, 'second').passed ? '완료' : '못 끝냄']],

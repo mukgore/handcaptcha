@@ -23,8 +23,8 @@
   const el = id => document.getElementById(id);
   const seen = [];                      // what the participant saw, by time
   const frameOf = v => {
-    if (!v || !v.src) return null;
-    const c = CLIPS[decodeURIComponent(v.src.split('/').pop())];
+    if (!v || !v.dataset.file) return null;
+    const c = CLIPS[v.dataset.file];
     if (!c) return null;
     const n = v.currentTime * c.fps;
     let lo = 0; while (lo < c.origIdx.length - 1 && c.origIdx[lo] < n) lo++;

@@ -30,7 +30,7 @@ const SCENARIOS = {
     back: { lag: 250, backMs: 3000 }, expired: { lag: 250, fault: 'expired' }, submitDrop: { lag: 250, fault: 'submit' },
     slowModel: { lag: 250, modelMs: 7000 }, slowServer: { lag: 250, fault: 'slowServer' }, second: { lag: 250, second: true }, rotate: { lag: 250, rotate: true, view: 'phone' },
     jump: { lag: 250, jump: true },
-    stall: { lag: 250, fault: 'stall' }, hang: { lag: 250, fault: 'hang' }, slowLine: { lag: 250, fault: 'slowLine' }, denied: { lag: 250, fault: 'denied' }, far: { lag: 250, far: true }, tremor: { lag: 700, tau: 450 }, still: { lag: 250, still: true },
+    stall: { lag: 250, fault: 'stall' }, hang: { lag: 250, fault: 'hang' }, videoHang: { lag: 250, fault: 'videoHang' }, videoBroken: { lag: 250, fault: 'videoBroken' }, slowNet: { lag: 250, fault: 'slowNet' }, slowLine: { lag: 250, fault: 'slowLine' }, denied: { lag: 250, fault: 'denied' }, far: { lag: 250, far: true }, tremor: { lag: 700, tau: 450 }, still: { lag: 250, still: true },
 };
 const port = 20000;
 process.setMaxListeners(0);
@@ -101,6 +101,15 @@ async function session(browser, variant, name, viewport, during) {
         if (++matches !== 6) return r.continue();
         const reply = await r.fetch(); await sleep(9000); await r.fulfill({ response: reply }).catch(() => {});
     });
+    // Target video trouble: requests without an answer, a damaged download, a slow line.
+    let clipsAsked = 0;
+    if (p.fault === 'videoHang') await page.route('**/video/*', r => ++clipsAsked <= 2 ? undefined : r.continue());
+    if (p.fault === 'videoBroken') await page.route('**/video/*', r => ++clipsAsked <= 8 ? r.fulfill({ contentType: 'video/mp4', body: 'damaged' }) : r.continue());
+    if (p.fault === 'slowNet') {
+        const net = await page.context().newCDPSession(page);
+        await net.send('Network.enable');
+        await net.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 187500, uploadThroughput: 187500 });
+    }
     if (p.fault === 'slowLine') await page.route('**/api/match', async r => { const reply = await r.fetch(); await sleep(2000); await r.fulfill({ response: reply }).catch(() => {}); });
     // The request after "holding" at pose 2 never gets any answer (a real user hit this freeze).
     let holding = false, hung = false;
