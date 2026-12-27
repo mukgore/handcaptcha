@@ -153,6 +153,11 @@ test('one address gets a limited number of challenges and passes', () => {
     } finally { delete process.env.TRUST_PROXY; }
 });
 
+const unlock = (data, key) => {
+    const d = require('crypto').createDecipheriv('aes-256-gcm', Buffer.from(key, 'base64'), Buffer.alloc(12));
+    d.setAuthTag(data.subarray(-16));
+    return Buffer.concat([d.update(data.subarray(0, -16)), d.final()]).toString('base64');
+};
 test('the server reveals sound part by part and keeps the CAPTCHAs apart', async t => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => server.close());
@@ -172,12 +177,22 @@ test('the server reveals sound part by part and keeps the CAPTCHAs apart', async
         const began = Date.now(), { motion } = audio.sessions.get(body.sessionId);
         const frames = sim.record(mode, motion, sim.followers[who](motion, Math.random), options);
         const commits = commitTimes(motion);
-        let { part } = body;
+        let { part } = body, locked;
         for (let k = 0; ; k++) {
+            if (part.key) part.audio = unlock(locked, part.key), delete part.key;
             assert.deepEqual(Object.keys(part).sort(), ['audio', 'commitAt', 'index', 'last', 'parts', 'startAt']);
-            const seconds = (Buffer.from(part.audio, 'base64').length - 44) / 2 / (mode === 'finger' ? 1 : 2) / RATE;
+            const seconds = Buffer.from(part.audio, 'base64').readUInt32LE(40) / 2 / (mode === 'finger' ? 1 : 2) / RATE;
             const soundEnd = k < 2 ? motion.gaps[k][0] : motion.duration;
             assert.ok(Math.abs(part.startAt + seconds - soundEnd) < .01, 'sound stops where the gap starts');
+            if (options?.preload && k < 2) { // the locked sound and early frames
+                const r = await post(`${mode}/sound`, { sessionId: body.sessionId, index: k + 1 });
+                assert.deepEqual(Object.keys(r.body), ['data'], 'no key before the commit');
+                locked = Buffer.from(r.body.data, 'base64');
+                assert.equal((locked.length - 16) % 192_000, 0, 'the size hides the length');
+                assert.equal((await post(`${mode}/sound`, { sessionId: body.sessionId, index: k + 1 })).status, 409);
+                assert.equal((await post(`${mode}/sound`, { sessionId: body.sessionId, index: k + 2 })).status, 409);
+                assert.equal((await post(`${mode}/frames`, { sessionId: body.sessionId, index: k, frames: frames.filter(f => f.part === k).slice(0, 40) })).status, 200);
+            }
             await new Promise(r => setTimeout(r, Math.max(0, began + commits[k] * 1000 + 20 - Date.now())));
             const r = await post(`${mode}/next`, { sessionId: body.sessionId, index: k, frames: frames.filter(f => f.part === k) });
             assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -190,7 +205,7 @@ test('the server reveals sound part by part and keeps the CAPTCHAs apart', async
         return (await post(`${nextMode}/next`, { sessionId: body.sessionId, index, frames: [] })).body.error;
     };
     const results = await Promise.all([
-        attempt('finger', 1, 'mimic'), attempt('space', 2, 'mimic'), attempt('space', 3, 'mimic'), attempt('mix', 2, 'mimic'), attempt('finger', 1, 'still'), attempt('mix', 2, 'oneAxis'),
+        attempt('finger', 1, 'mimic', { preload: true }), attempt('space', 2, 'mimic', { preload: true }), attempt('space', 3, 'mimic'), attempt('mix', 2, 'mimic'), attempt('finger', 1, 'still'), attempt('mix', 2, 'oneAxis'),
         attempt('finger', 1, 'reported', { tracker: false }),
         rejected('finger', 'finger', 0), rejected('finger', 'space', 0), rejected('space', 'space', 1), rejected('mix', 'space', 0),
     ]);

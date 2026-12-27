@@ -9,6 +9,10 @@
 // The sound after a gap is only sent once the client has handed in the frames
 // recorded during that gap. So nobody can listen to what comes next and
 // interpolate backwards, and committed frames cannot be rewritten.
+//
+// Sending a whole sound at that moment took longer than the .55 s there is, so
+// a client can fetch it encrypted beforehand (sound) and get only the key at
+// the commit. It can also hand in frames as they come (frames).
 'use strict';
 const crypto = require('crypto');
 const fs = require('fs');
@@ -20,8 +24,9 @@ const { calibrate, score, report, validHand } = require('./score.cjs');
 
 const EARLY_COMMIT = .55; // the rest of the gap is time to fetch the next part
 const END_MARGIN = .7;    // keep recording after the last sound: people lag
-const SLACK_MS = 4000;    // network + start delay allowed in total
+const SLACK_MS = 8000;    // network + start delay allowed in total: on 1 Mbps the first sound alone takes 3 s
 const TTL_MS = 2 * 60 * 1000, MAX_SESSIONS = 500, MAX_FRAMES = 1500;
+const PAD = 192_000; // bytes: 4 s of mono or 2 s of stereo sound
 
 // The instant, per part, up to which frames must be handed in to continue.
 const commitTimes = motion => [...motion.gaps.map(([, end]) => end - EARLY_COMMIT), motion.duration + END_MARGIN];
@@ -39,8 +44,8 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
     function issuePart(s) {
         const { motion, part: k } = s, { gaps } = motion, last = k === gaps.length;
         const start = k ? gaps[k - 1][1] : 0;
-        const audio = s.ready ?? renderPart(s, k);
-        s.ready = null;
+        const sound = k && s.sealed?.index === k ? { key: s.sealed.key } : { audio: s.ready ?? renderPart(s, k) };
+        s.ready = s.sealed = null;
         // Have the next sound waiting: rendering it on request took so long on a
         // small server that the sound came back late after the gap.
         if (!last) setTimeout(() => { s.ready = renderPart(s, k + 1); }, 300).unref();
@@ -48,7 +53,38 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         s.startedAt ??= Date.now();
         s.commitAt = commitAt;
         return { index: k, parts: gaps.length + 1, last, startAt: start, commitAt,
-            audio };
+            ...sound };
+    }
+
+    // The next sound, locked. A fresh key each time, so a constant iv is safe.
+    async function sound(req, res, mode) {
+        const body = await readJson(req), s = sessions.get(body.sessionId);
+        if (!s || s.mode !== mode || s.expires < Date.now()) return sendJson(res, 404, { error: 'no_such_session' });
+        if (body.index !== s.part + 1 || body.index > s.motion.gaps.length || s.sealed) return sendJson(res, 409, { error: 'wrong_part' });
+        s.ready ??= renderPart(s, body.index);
+        const wav = Buffer.from(s.ready, 'base64'), key = crypto.randomBytes(32);
+        // Padded, so that the size does not tell how long the sound is.
+        const padded = Buffer.concat([wav, Buffer.alloc(PAD - wav.length % PAD)]);
+        const cipher = crypto.createCipheriv('aes-256-gcm', key, Buffer.alloc(12));
+        const data = Buffer.concat([cipher.update(padded), cipher.final(), cipher.getAuthTag()]);
+        s.sealed = { index: body.index, key: key.toString('base64') };
+        sendJson(res, 200, { data: data.toString('base64') });
+    }
+
+    function addFrames(s, frames) {
+        let at = Math.max(s.committed, s.frames.at(-1)?.t ?? 0);
+        for (const f of (Array.isArray(frames) ? frames : []).slice(0, MAX_FRAMES)) {
+            if (!f || !Number.isFinite(f.t) || f.t <= at || f.t > s.commitAt + .05 || s.frames.length >= 3 * MAX_FRAMES) continue;
+            at = f.t;
+            s.frames.push({ t: f.t, hand: validHand(s.mode, f.hand) ? f.hand : null, part: s.part });
+        }
+    }
+    async function frames(req, res, mode) {
+        const body = await readJson(req), s = sessions.get(body.sessionId);
+        if (!s || s.mode !== mode || s.expires < Date.now()) return sendJson(res, 404, { error: 'no_such_session' });
+        if (body.index !== s.part) return sendJson(res, 409, { error: 'wrong_part' });
+        addFrames(s, body.frames);
+        sendJson(res, 200, {});
     }
 
     async function challenge(req, res, mode) {
@@ -84,12 +120,8 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         if (elapsed < s.commitAt * 1000 - 100) return reject('too_early');
         if (elapsed > s.commitAt * 1000 + SLACK_MS) return reject('too_late');
 
-        let at = s.committed;
-        for (const f of (Array.isArray(body.frames) ? body.frames : []).slice(0, MAX_FRAMES)) {
-            if (!f || !Number.isFinite(f.t) || f.t <= at || f.t > s.commitAt + .05) continue;
-            at = f.t;
-            s.frames.push({ t: f.t, hand: validHand(s.mode, f.hand) ? f.hand : null, part: s.part });
-        }
+        addFrames(s, body.frames);
+        if (body.needAudio) s.sealed = null; // the locked sound did not arrive in time
         s.committed = s.commitAt;
         s.part++;
         if (s.part <= s.motion.gaps.length) return sendJson(res, 200, { part: issuePart(s) });
@@ -122,7 +154,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
     // Returns true when the request was one of ours.
     async function handle(req, res, pathname) {
         if (!pathname.startsWith('/api/audio/')) return false;
-        if (pathname === '/api/audio/config' && req.method === 'GET') { sendJson(res, 200, { records: Boolean(records) }); return true; }
+        if (pathname === '/api/audio/config' && req.method === 'GET') { sendJson(res, 200, { records: Boolean(records), build: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null }); return true; }
         if (await records?.handle(req, res, pathname)) return true;
         const cueName = /^\/api\/audio\/cue\/(\w+)\.wav$/.exec(pathname)?.[1];
         const wav = req.method === 'GET' && cueName && cue(cueName);
@@ -131,8 +163,8 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
             res.end(wav);
             return true;
         }
-        const [, mode, action] = /^\/api\/audio\/(finger|space|mix)\/(challenge|next)$/.exec(pathname) || [];
-        if (mode && req.method === 'POST') await (action === 'next' ? next : challenge)(req, res, mode);
+        const [, mode, action] = /^\/api\/audio\/(finger|space|mix)\/(challenge|sound|frames|next)$/.exec(pathname) || [];
+        if (mode && req.method === 'POST') await { challenge, sound, frames, next }[action](req, res, mode);
         else sendJson(res, 404, { error: 'not_found' });
         return true;
     }

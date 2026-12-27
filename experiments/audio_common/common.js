@@ -21,6 +21,7 @@ let latest = null;               // newest tracked hand, or null
 let lastSeen = null;             // newest hand that was not null
 let onFrame = null;
 let record = null;               // everything for the result file
+let build = null;                // version of the server, noted in the result file
 let keepsRecords = false;        // the server stores result files, and the page says so
 const alive = id => { if (id !== run) throw new Stopped(); };
 
@@ -99,17 +100,50 @@ function play(buffer, when, volume = 1) {
 }
 function silence() { sources.forEach(s => { try { s.stop(); } catch {} }); sources.clear(); }
 
+// ----- links opened inside a chat app -----
+// The browser inside KakaoTalk on Android may refuse the camera even after it
+// was allowed (devtalk.kakao.com 150964), so offer to leave before starting.
+const inApp = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|\bLine\//i.test(navigator.userAgent);
+const OTHER_BROWSER = '이 링크를 크롬이나 사파리에서 열어 주세요.';
+function offerOtherBrowser() {
+    if (!inApp) return;
+    const box = document.createElement('div'), text = document.createElement('p');
+    box.className = 'inapp';
+    text.textContent = '지금은 앱 안에서 열려 있어 카메라가 켜지지 않을 수 있습니다. 메뉴에서 "다른 브라우저로 열기"를 눌러 크롬이나 사파리에서 열어 주세요.';
+    box.append(text);
+    const to = /KAKAOTALK/i.test(navigator.userAgent) ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href)
+        : /Android/.test(navigator.userAgent) ? `intent://${location.href.replace(/^https?:\/\//, '')}#Intent;scheme=https;end` : null;
+    if (to) box.append(Object.assign(document.createElement('a'), { href: to, textContent: '다른 브라우저로 열기' }));
+    byId('setup').prepend(box);
+}
+
+// ----- keeping the screen on -----
+// Nobody touches the screen during the guidance, and a phone that locks itself
+// also turns the camera off.
+let wakeLock = null;
+async function keepAwake(on) {
+    try {
+        if (on) wakeLock = await navigator.wakeLock?.request('screen');
+        else { await wakeLock?.release(); wakeLock = null; }
+    } catch {} // low battery mode may refuse
+}
+
 // ----- camera and hand tracking -----
 async function openCamera() {
     const video = byId('camera');
+    if (!navigator.mediaDevices?.getUserMedia) throw new Told('이 브라우저에서는 카메라를 쓸 수 없어요. ' + OTHER_BROWSER);
+    // In some in-app browsers the request never comes back.
+    const waiting = setTimeout(() => say('아직 카메라가 켜지지 않았어요. 허용을 묻는 창이 있으면 허용을 눌러 주세요. ' +
+        (inApp ? OTHER_BROWSER : '')).catch(() => {}), 10_000);
     try {
         stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
     } catch (error) {
         throw new Told(error.name === 'NotAllowedError'
-            ? '카메라가 허용되지 않았어요. 브라우저 설정에서 카메라를 허용한 뒤 다시 시작해 주세요.'
+            ? '카메라가 허용되지 않았어요. ' + (inApp ? OTHER_BROWSER : '브라우저 설정에서 카메라를 허용한 뒤 다시 시작해 주세요.')
+            : error.name === 'NotReadableError' ? '다른 앱이 카메라를 쓰고 있어요. 그 앱을 닫은 뒤 다시 시작해 주세요.'
             : '카메라를 찾을 수 없어요. 카메라 연결을 확인한 뒤 다시 시작해 주세요.');
-    }
+    } finally { clearTimeout(waiting); }
     video.srcObject = stream;
     await video.play();
     video.classList.toggle('mirrored', userFacing());
@@ -272,11 +306,15 @@ async function post(action, body) {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return { ok: response.ok, body: await response.json() };
 }
-const decode = base64 => ctx.decodeAudioData(Uint8Array.from(atob(base64), c => c.charCodeAt(0)).buffer);
+const bytes = base64 => Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+const decode = base64 => ctx.decodeAudioData(bytes(base64).buffer);
+async function unlock(data, key) {
+    const k = await crypto.subtle.importKey('raw', bytes(key), 'AES-GCM', false, ['decrypt']);
+    return ctx.decodeAudioData(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(12) }, k, data));
+}
 
 async function trial(calibration) {
     const id = run;
-    const own = record;
     const entry = { attempt: record.attempts.length + 1, startedMs: since(), calibration,
         result: { passed: false, reason: 'interrupted' }, parts: [], frames: [] };
     record.attempts.push(entry);
@@ -301,17 +339,31 @@ async function trial(calibration) {
             // Above zero, the start of this sound was lost to a slow network.
             const lateMs = Math.max(0, Math.round((ctx.currentTime - zero - part.startAt) * 1000));
             play(buffer, zero + part.startAt);
+            // The next sound comes locked while this one plays, and the frames go
+            // out as they come. So little is left to send when it is needed.
+            let locked = null, count = 0, uploads = Promise.resolve(), uploading = false, sentUntil = performance.now();
+            const { index } = part;
+            if (!part.last) post('sound', { sessionId: body.sessionId, index: index + 1 })
+                .then(r => { if (r.ok) locked = bytes(r.body.data); }).catch(() => {});
             while (ctx.currentTime - zero < part.commitAt) {
+                if (!uploading && frames.length && performance.now() - sentUntil > 1000 && part.commitAt - (ctx.currentTime - zero) > .7) {
+                    const chunk = frames;
+                    frames = []; uploading = true; sentUntil = performance.now();
+                    uploads = post('frames', { sessionId: body.sessionId, index, frames: chunk }).then(r => r.ok, () => false)
+                        .then(ok => { if (ok) count += chunk.length; else frames = [...chunk, ...frames]; uploading = false; });
+                }
                 await sleep(15); alive(id);
                 if (lost) { entry.result.reason = 'hand_lost'; throw new HandLost(); }
             }
-            const sent = frames;
-            frames = [];
             const sentAt = performance.now();
-            const reply = await post('next', { sessionId: body.sessionId, index: part.index, frames: sent });
+            await uploads;
+            // Later frames belong to the next part.
+            const sent = frames.filter(f => f.t <= part.commitAt), ready = locked;
+            frames = frames.filter(f => f.t > part.commitAt);
+            const reply = await post('next', { sessionId: body.sessionId, index, frames: sent, needAudio: !ready });
             alive(id);
             entry.parts.push({ index: part.index, soundStartSec: round(part.startAt), commitSec: round(part.commitAt),
-                framesSent: sent.length, lateMs, replyMs: Math.round(performance.now() - sentAt) });
+                framesSent: count + sent.length, preloaded: Boolean(ready), lateMs, replyMs: Math.round(performance.now() - sentAt) });
             if (!reply.ok) return entry.result = { passed: false, reason: reply.body.error };
             if (reply.body.done) {
                 // The token is a credential, so it stays out of the file.
@@ -325,10 +377,10 @@ async function trial(calibration) {
                 return reply.body;
             }
             part = reply.body.part;
-            buffer = await decode(part.audio);
+            buffer = await (part.key ? unlock(ready, part.key) : decode(part.audio));
             alive(id);
         }
-    } finally { onFrame = null; silence(); if (own === record && !own.endedAt) save(own); }
+    } finally { onFrame = null; silence(); }
 }
 
 const WHY = {
@@ -346,7 +398,7 @@ async function session() {
     ctx ??= new AudioContext();
     ctx.resume();
     // The first utterance must come straight from the click, or iOS stays silent.
-    await say((record.keep ? '손의 움직임과 결과를 연구용으로 저장해요. 영상은 저장하지 않아요. 원하지 않으면 지금 멈추기를 눌러 주세요. ' : '') +
+    await say((record.keep ? '동의하신 대로 손의 움직임과 결과를 저장할게요. 영상은 저장하지 않아요. ' : '') +
         '카메라를 켤게요. 허용할지 물으면 허용을 눌러 주세요.');
     record.told = true;
     if (record.keep) record.participant ??= deviceCode();
@@ -378,12 +430,14 @@ async function attempts(id) {
         try { result = await trial(calibration); }
         catch (error) {
             if (!(error instanceof HandLost)) throw error;
+            save(record);
             if (++lost > 3) throw new Told('손이 자꾸 화면에서 벗어나요. 카메라 위치를 바꾼 뒤 다시 시작해 주세요.');
             await say('손이 화면에서 벗어났어요. 위치를 다시 맞출게요.');
             continue;
         }
         alive(id);
         record.outcome = result.logged ? 'logged' : result.passed ? 'passed' : 'failed';
+        save(record);
         window.dispatchEvent(new CustomEvent('audiocaptcha:result', { detail: result }));
         if (result.logged) { chime(); return say('기록했어요. 참여해 주셔서 고맙습니다.'); }
         if (result.passed) { chime(); return say('확인됐어요. 인증을 마쳤습니다.'); }
@@ -396,7 +450,8 @@ async function attempts(id) {
 }
 
 function newRecord() {
-    return { format: 'handcaptcha-audio', version: 1, id: newId(), keep: keepsRecords, told: false,
+    return { format: 'handcaptcha-audio', version: 1, build, id: newId(), keep: keepsRecords && byId('consent').checked, told: false,
+        consent: { version: CONSENT, at: new Date().toISOString() },
         participant: new URLSearchParams(location.search).get('p')?.slice(0, 20) || null, captcha: page.mode, options: page.options?.() ?? {},
         startedAt: new Date().toISOString(), endedAt: null, outcome: 'stopped', began: performance.now(),
         device: { userAgent: navigator.userAgent, screen: [screen.width, screen.height] }, guidance: [], attempts: [] };
@@ -412,7 +467,26 @@ function closeRecord() {
 }
 
 // ----- keeping the result file -----
-// Nothing is stored for someone who stops while being told about it.
+// Only with the box ticked. People can also try it without being recorded, and
+// nothing is stored for someone who stops while being told about it.
+const CONSENT = '1'; // change this when the text changes
+const CONSENT_TEXT = [
+    '이 페이지는 소리로 푸는 손동작 CAPTCHA를 연구하기 위해 만들었습니다. 2~5분쯤 걸립니다.',
+    '동의하면 손의 관절 좌표, 결과, 안내를 들은 시각, 브라우저와 화면 정보, 임의 번호를 저장합니다. 카메라 영상, 이름, 연락처는 저장하지 않습니다.',
+    '중간에 멈춰도 그때까지의 기록이 남습니다. 참여하지 않거나 그만두어도 불이익이 없고, 끝난 뒤 나오는 번호를 연구자에게 알려 주면 기록을 지웁니다.',
+    '팔이나 손이 아프면 바로 멈춰 주세요.'];
+function askConsent() {
+    byId('notice').textContent = '카메라 영상은 저장하거나 전송하지 않습니다. 아래에 동의하지 않아도 해 볼 수 있고, 그때는 기록을 저장하지 않습니다.';
+    const box = document.createElement('section'), title = document.createElement('h2'), label = document.createElement('label');
+    box.className = 'consent';
+    title.textContent = '연구 참여 안내';
+    const list = document.createElement('ul');
+    list.append(...CONSENT_TEXT.map(text => Object.assign(document.createElement('li'), { textContent: text })));
+    label.append(Object.assign(document.createElement('input'), { type: 'checkbox', id: 'consent' }),
+        '만 18세 이상이거나 보호자의 동의를 받았으며, 위 내용을 읽고 기록을 연구에 쓰는 데 동의합니다. (선택)');
+    box.append(title, list, label);
+    byId('begin').before(box);
+}
 const canSave = r => r.keep && r.told;
 // crypto.randomUUID is missing in older Safari.
 const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b, i) =>
@@ -426,7 +500,7 @@ function deviceCode() {
         return code;
     } catch { return null; } // storage is blocked
 }
-const fileOf = ({ began, keep, told, ...data }) => data;
+const fileOf = ({ began, keep, told, consent, ...data }) => keep ? { ...data, consent } : data;
 let saving = Promise.resolve();
 // Called after every attempt and at the end, so a closed tab loses little.
 function save(r) {
@@ -440,7 +514,7 @@ function save(r) {
             if (tries) await sleep(1500 * tries);
             try {
                 const response = await fetch('/api/audio/record', { method: 'POST', body });
-                if (response.ok) { if (final && r === record) byId('saved').textContent = '결과가 저장됐습니다. 파일을 따로 보내지 않아도 됩니다.'; return; }
+                if (response.ok) { if (final && r === record) byId('saved').textContent = `기록이 저장됐습니다. 번호는 ${r.participant ?? r.id.slice(0, 8)}입니다. 기록을 지우고 싶으면 이 번호를 연구자에게 알려 주세요.`; return; }
                 if (response.status < 500) break;
             } catch {}
         }
@@ -469,6 +543,7 @@ function download() {
 function finish() {
     closeRecord();
     run++;
+    keepAwake(false);
     onFrame = null; fatal = null; latest = lastSeen = null;
     silence();
     stream?.getTracks().forEach(t => t.stop());
@@ -481,9 +556,11 @@ function finish() {
 
 function start(definition) {
     page = definition;
-    fetch('/api/audio/config').then(r => r.json()).then(({ records }) => {
+    offerOtherBrowser();
+    fetch('/api/audio/config').then(r => r.json()).then(({ records, build: b }) => {
+        build = b;
         if (!records) return;
-        byId('notice').textContent = '손의 관절 좌표, 결과, 브라우저 정보, 기기를 구분하는 임의 번호를 연구용으로 저장합니다. 중간에 멈춰도 그때까지의 기록이 남습니다. 카메라 영상과 이름은 저장하지 않습니다.';
+        askConsent();
         keepsRecords = true;
     }).catch(() => {});
     byId('begin').addEventListener('click', async () => {
@@ -495,6 +572,7 @@ function start(definition) {
         byId('camera').hidden = false;
         byId('stop').hidden = false;
         byId('stop').focus();
+        keepAwake(true);
         try { await session(); if (id === run) finish(); }
         catch (error) {
             if (id !== run) return; // stopped by the user
@@ -514,7 +592,7 @@ function start(definition) {
     };
     byId('stop').addEventListener('click', stop);
     document.addEventListener('keydown', event => { if (event.key === 'Escape') stop(); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) saveClosing(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveClosing(); else if (!byId('stop').hidden) keepAwake(true); });
     window.addEventListener('pagehide', () => { saveClosing(); if (!byId('stop').hidden) finish(); window.speechSynthesis?.cancel(); });
 }
 

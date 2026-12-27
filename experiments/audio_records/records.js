@@ -25,7 +25,7 @@ function show() {
     byId('list').hidden = byId('all').hidden = !records.length;
     // Number the devices in the order they first appeared (the list is newest first).
     const people = [...new Set(records.map(r => r.participant).filter(Boolean).reverse())];
-    const person = p => !p ? '-' : /^[0-9a-f]{8}$/.test(p) ? `${people.indexOf(p) + 1}번 (${p.slice(0, 4)})` : p;
+    const person = p => !p ? '-' : /^[0-9a-f]{8}$/.test(p) ? `${people.indexOf(p) + 1}번 (${p})` : p;
     byId('list').querySelector('tbody').replaceChildren(...records.map(r => {
         const row = document.createElement('tr');
         // The browser wrote the result; only serverResults proves that it passed.

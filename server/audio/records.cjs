@@ -56,7 +56,7 @@ function createRecords({ databaseUrl, key, sendJson, limiter = createLimiter({ c
             if (body[0] === 0x1f && body[1] === 0x8b) body = await gunzip(body, { maxOutputLength: MAX_JSON });
             data = JSON.parse(body.toString('utf8').replaceAll('\\u0000', '')); // jsonb cannot hold NUL
         } catch { return sendJson(res, 400, { error: 'bad_record' }); }
-        if (data?.format !== 'handcaptcha-audio' || !ID.test(data.id)) return sendJson(res, 400, { error: 'bad_record' });
+        if (data?.format !== 'handcaptcha-audio' || !ID.test(data.id) || !data.consent) return sendJson(res, 400, { error: 'bad_record' });
         await prepare();
         const [{ size }] = await sql`select pg_database_size(current_database())::float8 as size`;
         if (size > MAX_DB_BYTES) { console.error('[record] database is full'); return sendJson(res, 507, { error: 'full' }); }

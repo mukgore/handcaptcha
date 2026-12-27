@@ -19,3 +19,10 @@ video.mirrored{transform:scaleX(-1)}
 .sound svg{flex:none;width:52px;height:52px}
 .sound strong{font-size:1.25rem}
 #saved:empty{display:none}
+.inapp{padding:16px 18px;border:2px solid #b91c1c;border-radius:14px;background:#fff}
+.inapp a{display:block;margin-top:12px;padding:14px;border-radius:12px;background:#b91c1c;color:#fff;text-align:center;font-weight:700;text-decoration:none}
+.consent{padding:16px 18px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+.consent h2{font-size:1.125rem}
+.consent ul{margin:8px 0 12px;padding-left:20px;font-size:.9375rem;color:var(--muted)}
+.consent label{align-items:flex-start;font-size:1rem;font-weight:600}
+.consent input{flex:none;margin-top:2px}
