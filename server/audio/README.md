@@ -1,5 +1,7 @@
 # 소리 기반 손동작 CAPTCHA 3종
 
+기술 보고서: 조영준 (2026). [소리를 따라 움직이는 손동작 CAPTCHA](https://doi.org/10.5281/zenodo.25675709) (버전 1.0). Zenodo. 동료 심사를 받지 않은 문서이며, 수치는 커밋 41bebb0 기준이다.
+
 화면을 보지 않고 할 수 있는 CAPTCHA입니다. 세 가지는 페이지, API, 채점 기준이 분리된 별개의 CAPTCHA이고, 음성 손 위치 안내와 카메라 코드만 `experiments/audio_common/`에서 함께 씁니다.
 
 | | 1. 손가락 (`/audio-finger/`) | 2. 손 위치 (`/audio-space/`) | 3. 섞은 것 (`/audio-mix/`) |
