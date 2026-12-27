@@ -48,7 +48,7 @@ function createAudioRoutes({ issueToken, readJson, sendJson, collectDir = null, 
         s.ready = s.sealed = null;
         // Have the next sound waiting: rendering it on request took so long on a
         // small server that the sound came back late after the gap.
-        if (!last) setTimeout(() => { s.ready = renderPart(s, k + 1); }, 300).unref();
+        if (!last) setTimeout(() => { if (s.part === k) s.ready ??= renderPart(s, k + 1); }, 300).unref();
         const commitAt = commitTimes(motion)[k];
         s.startedAt ??= Date.now();
         s.commitAt = commitAt;
