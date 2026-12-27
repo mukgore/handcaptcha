@@ -90,7 +90,7 @@ async function main() {
         const visit = async p => {
             const page = await context.newPage();
             await page.addInitScript(install, { shapes, mode: 'finger', freeze: false });
-            await page.goto(`${base}/audio-finger/?p=${p}`, { waitUntil: 'networkidle' });
+            await page.goto(`${base}/audio-finger/${p && '?p=' + p}`, { waitUntil: 'networkidle' });
             assert.match(await page.textContent('#notice'), /연구용으로 저장/);
             await page.click('#begin');
             return page;
@@ -100,10 +100,18 @@ async function main() {
         const left = await visit('left');
         await left.waitForFunction(() => said.some(line => line.includes('손을 쫙')));
         await left.goto('about:blank');
+        for (let i = 0; i < 2; i++) { // the same link twice from one browser
+            const page = await visit('');
+            await page.waitForFunction(() => said.some(line => line.includes('손을 쫙')));
+            await page.click('#stop');
+            await page.waitForFunction(() => document.getElementById('saved').textContent.includes('저장됐습니다'));
+        }
         await new Promise(r => setTimeout(r, 1000));
         const rows = await list();
         assert.ok(!rows.some(r => r.participant === 'declined'), 'nothing is stored for someone who declines');
         assert.equal(rows.find(r => r.participant === 'left')?.attempts, 0, 'leaving early is stored');
+        const codes = rows.map(r => r.participant).filter(p => /^[0-9a-f]{8}$/.test(p));
+        assert.ok(codes.length === 2 && codes[0] === codes[1], 'one browser keeps one number');
         assert.equal((await api('', 'GET', 'wrong')).status, 401);
 
         const post = body => fetch(`${base}/api/audio/record`, { method: 'POST', body });
@@ -122,6 +130,7 @@ async function main() {
         await admin.waitForSelector('tbody tr');
         if (process.env.SHOT) await admin.screenshot({ path: `${process.env.SHOT}/records.png` });
         assert.match(await admin.textContent('tr:has-text("finger-false-noise")'), /통과1통과/);
+        assert.equal(await admin.locator(`tr:has-text("번 (${codes[0].slice(0, 4)})")`).count(), 2);
         assert.match(await admin.textContent('tr:has-text("<b>x")'), /서버 확인 안 됨/);
         const [all] = await Promise.all([admin.waitForEvent('download'), admin.click('#all')]);
         assert.equal(JSON.parse(require('fs').readFileSync(await all.path(), 'utf8')).length, rows.length + 1);

@@ -349,6 +349,7 @@ async function session() {
     await say((record.keep ? '손의 움직임과 결과를 연구용으로 저장해요. 영상은 저장하지 않아요. 원하지 않으면 지금 멈추기를 눌러 주세요. ' : '') +
         '카메라를 켤게요. 허용할지 물으면 허용을 눌러 주세요.');
     record.told = true;
+    if (record.keep) record.participant ??= deviceCode();
     await openCamera(); alive(id);
     const { width, height, frameRate, facingMode } = stream.getVideoTracks()[0].getSettings();
     record.device.camera = { width, height, frameRate, facingMode, userFacing: userFacing() };
@@ -416,6 +417,15 @@ const canSave = r => r.keep && r.told;
 // crypto.randomUUID is missing in older Safari.
 const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b, i) =>
     ([4, 6, 8, 10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0')).join('');
+// A random number kept in this browser, so that one link works for everybody and
+// repeated tries by one device can still be told apart.
+function deviceCode() {
+    try {
+        let code = localStorage.getItem('audioCaptchaDevice');
+        if (!code) localStorage.setItem('audioCaptchaDevice', code = newId().slice(0, 8));
+        return code;
+    } catch { return null; } // storage is blocked
+}
 const fileOf = ({ began, keep, told, ...data }) => data;
 let saving = Promise.resolve();
 // Called after every attempt and at the end, so a closed tab loses little.
@@ -473,7 +483,7 @@ function start(definition) {
     page = definition;
     fetch('/api/audio/config').then(r => r.json()).then(({ records }) => {
         if (!records) return;
-        byId('notice').textContent = '손의 관절 좌표, 결과, 브라우저 정보를 연구용으로 저장합니다. 중간에 멈춰도 그때까지의 기록이 남습니다. 카메라 영상과 이름은 저장하지 않습니다.';
+        byId('notice').textContent = '손의 관절 좌표, 결과, 브라우저 정보, 기기를 구분하는 임의 번호를 연구용으로 저장합니다. 중간에 멈춰도 그때까지의 기록이 남습니다. 카메라 영상과 이름은 저장하지 않습니다.';
         keepsRecords = true;
     }).catch(() => {});
     byId('begin').addEventListener('click', async () => {

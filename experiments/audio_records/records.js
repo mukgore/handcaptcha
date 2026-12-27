@@ -23,12 +23,15 @@ const button = (text, act) => { const b = Object.assign(document.createElement('
 function show() {
     byId('message').textContent = `기록 ${records.length}개`;
     byId('list').hidden = byId('all').hidden = !records.length;
+    // Number the devices in the order they first appeared (the list is newest first).
+    const people = [...new Set(records.map(r => r.participant).filter(Boolean).reverse())];
+    const person = p => !p ? '-' : /^[0-9a-f]{8}$/.test(p) ? `${people.indexOf(p) + 1}번 (${p.slice(0, 4)})` : p;
     byId('list').querySelector('tbody').replaceChildren(...records.map(r => {
         const row = document.createElement('tr');
         // The browser wrote the result; only serverResults proves that it passed.
         const each = r.results.map((result, i) => !result?.passed ? REASON[result?.reason] ?? result?.reason ?? '-'
             : r.serverResults[i]?.passed ? '통과' : '통과 (서버 확인 안 됨)');
-        const cells = [new Date(r.createdAt).toLocaleString('ko-KR'), r.participant ?? '-',
+        const cells = [new Date(r.createdAt).toLocaleString('ko-KR'), person(r.participant),
             ({ finger: '손가락', space: '손 위치', mix: '혼합' }[r.captcha] ?? r.captcha) + (r.options?.gap === 'noise' ? ' (잡음)' : r.options?.dims === 3 ? ' (앞뒤)' : ''),
             OUTCOME[r.outcome] ?? r.outcome, r.attempts, each.join(', ') || r.message || '시작 전에 끝남',
             r.durationMs ? Math.round(r.durationMs / 1000) + '초' : '-', device(r.userAgent)];
