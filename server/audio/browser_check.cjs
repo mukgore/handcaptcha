@@ -2,10 +2,12 @@
 // tracker answers the spoken guidance, moves with the target and must pass;
 // a second one stops moving in the silences and must not.
 //   node server/audio/browser_check.cjs      (needs Playwright)
+// With DATABASE_URL (an empty test database!) and RECORDS_KEY set, it reads the
+// result files back from the database instead of downloading them.
 'use strict';
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { server, audio, exportReport } = require('./serve.cjs');
+const { server, audio, records, exportReport } = require('./serve.cjs');
 const sim = require('./simulate.cjs');
 
 // Runs in the page. Replaces the tracker and the voice, both of which need
@@ -78,6 +80,58 @@ async function main() {
     const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream',
         '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
     const shapes = Array.from({ length: 101 }, (_, i) => sim.handShape(i / 100));
+    const api = (path, method = 'GET', key = process.env.RECORDS_KEY) =>
+        fetch(`${base}/api/audio/records${path}`, { method, headers: { Authorization: 'Bearer ' + key } });
+    const list = async () => (await (await api('')).json()).records;
+    const kept = async participant => (await api('/' + (await list()).find(r => r.participant === participant).id)).text();
+    // What the full runs do not reach: leaving, declining, bad input, the key, the records page.
+    const checkRecords = async () => {
+        const context = await browser.newContext({ permissions: ['camera'], acceptDownloads: true });
+        const visit = async p => {
+            const page = await context.newPage();
+            await page.addInitScript(install, { shapes, mode: 'finger', freeze: false });
+            await page.goto(`${base}/audio-finger/?p=${p}`, { waitUntil: 'networkidle' });
+            assert.match(await page.textContent('#notice'), /연구용으로 저장/);
+            await page.click('#begin');
+            return page;
+        };
+        const declined = await visit('declined');
+        await declined.click('#stop');
+        const left = await visit('left');
+        await left.waitForFunction(() => said.some(line => line.includes('손을 쫙')));
+        await left.goto('about:blank');
+        await new Promise(r => setTimeout(r, 1000));
+        const rows = await list();
+        assert.ok(!rows.some(r => r.participant === 'declined'), 'nothing is stored for someone who declines');
+        assert.equal(rows.find(r => r.participant === 'left')?.attempts, 0, 'leaving early is stored');
+        assert.equal((await api('', 'GET', 'wrong')).status, 401);
+
+        const post = body => fetch(`${base}/api/audio/record`, { method: 'POST', body });
+        assert.equal((await post('nonsense')).status, 400);
+        assert.equal((await post(require('zlib').gzipSync(Buffer.alloc(20_000_000, 32)))).status, 400);
+        const id = require('crypto').randomUUID(), base1 = { format: 'handcaptcha-audio', id, captcha: 'finger', participant: '<b>x\u0000' };
+        assert.equal((await post(JSON.stringify({ ...base1, attempts: [{ sessionId: 'made up', result: { passed: true, reason: 'ok' } }] }))).status, 200);
+        assert.equal((await post(JSON.stringify({ ...base1, outcome: 'stopped', leftPage: true }))).status, 200);
+        const merged = await (await api('/' + id)).json();
+        assert.ok(merged.attempts.length === 1 && merged.leftPage && merged.serverResults[0] === null);
+
+        const admin = await context.newPage();
+        await admin.goto(`${base}/audio-records/`);
+        await admin.fill('#key', process.env.RECORDS_KEY);
+        await admin.click('#login button');
+        await admin.waitForSelector('tbody tr');
+        if (process.env.SHOT) await admin.screenshot({ path: `${process.env.SHOT}/records.png` });
+        assert.match(await admin.textContent('tr:has-text("finger-false-noise")'), /통과1통과/);
+        assert.match(await admin.textContent('tr:has-text("<b>x")'), /서버 확인 안 됨/);
+        const [all] = await Promise.all([admin.waitForEvent('download'), admin.click('#all')]);
+        assert.equal(JSON.parse(require('fs').readFileSync(await all.path(), 'utf8')).length, rows.length + 1);
+        admin.on('dialog', d => d.accept());
+        await admin.click(`tr:has-text("<b>x") button:has-text("삭제")`);
+        await admin.waitForFunction(n => document.querySelectorAll('tbody tr').length === n, rows.length);
+        assert.equal((await api('/' + id)).status, 404);
+        console.log('records: declined, left, merged, downloaded, deleted');
+        await context.close();
+    };
     const run = async (mode, freeze, gap = '') => {
         const context = await browser.newContext({ permissions: ['camera'] });
         const page = await context.newPage(), errors = [];
@@ -87,7 +141,7 @@ async function main() {
             return { gaps: motion.gaps, table: Array.from({ length: Math.ceil(motion.duration * 50) }, (_, i) => motion.at(i / 50)) };
         });
         await page.addInitScript(install, { shapes, mode, freeze });
-        await page.goto(`${base}/audio-${mode}/${gap && '?gap=' + gap}`);
+        await page.goto(`${base}/audio-${mode}/?p=${mode}-${freeze}-${gap}${gap && '&gap=' + gap}`, { waitUntil: 'networkidle' });
         await page.keyboard.press('Tab'); // no mouse: reach the button like a keyboard user
         if (mode === 'space') await page.keyboard.press('Tab');
         await page.keyboard.press('Enter');
@@ -96,8 +150,18 @@ async function main() {
         const result = await page.evaluate(() => window.result), said = await page.evaluate(() => window.said);
         if (process.env.SHOT && !freeze) await page.screenshot({ path: `${process.env.SHOT}/${mode}.png` });
         await page.keyboard.press('Escape');
-        const [file] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
-        const text = require('fs').readFileSync(await file.path(), 'utf8'), data = JSON.parse(text);
+        let file = null, text;
+        if (records) {
+            await page.waitForFunction(() => document.getElementById('saved').textContent.includes('저장됐습니다'));
+            assert.ok(await page.locator('#download').isHidden());
+            assert.ok(said.some(line => line.includes('연구용으로 저장')), 'told before storing');
+            text = await kept(`${mode}-${freeze}-${gap}`.slice(0, 20));
+        } else {
+            [file] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
+            text = require('fs').readFileSync(await file.path(), 'utf8');
+        }
+        const data = JSON.parse(text);
+        if (records) assert.deepEqual(data.serverResults[0].passed, data.attempts[0].result.passed);
         if (!exportReport) assert.ok(!data.attempts[0].scoring && !data.attempts[0].frames.some(f => f.evaluation), 'no answers in the file');
         else {
         const { frames, scoring, calibration } = data.attempts[0], good = frames.filter(f => f.evaluation?.scored);
@@ -107,8 +171,8 @@ async function main() {
         }
         if (gap) assert.equal(data.options.gap, gap);
         assert.ok(!text.includes('token') && data.guidance.length > 3);
-        console.log(file.suggestedFilename(), Math.round(text.length / 1024) + ' KB', data.attempts[0].frames.length + ' frames');
-        if (process.env.SHOT && !freeze) { await page.screenshot({ path: `${process.env.SHOT}/${mode}-end.png` }); await file.saveAs(`${process.env.SHOT}/${mode}.json`); }
+        console.log(file?.suggestedFilename() ?? 'stored ' + data.participant, Math.round(text.length / 1024) + ' KB', data.attempts[0].frames.length + ' frames');
+        if (process.env.SHOT && !freeze) { await page.screenshot({ path: `${process.env.SHOT}/${mode}-end.png` }); await file?.saveAs(`${process.env.SHOT}/${mode}.json`); }
         assert.ok(await page.locator(freeze ? '#begin' : '#status').isVisible());
         await context.close();
         assert.deepEqual(errors, []);
@@ -121,7 +185,8 @@ async function main() {
         const [follow, freeze] = await Promise.all([false, true].map(f => Promise.all([...modes.map(m => run(m, f)), run('finger', f, 'noise')])));
         assert.ok(follow.every(r => r.passed && r.token));
         assert.ok(freeze.every(r => !r.passed && !r.token));
+        if (records) await checkRecords();
         console.log('BROWSER CHECK PASSED');
-    } finally { await browser.close(); server.close(); }
+    } finally { await browser.close(); server.close(); await records?.close(); }
 }
 main().catch(e => { console.error(e); process.exit(1); });

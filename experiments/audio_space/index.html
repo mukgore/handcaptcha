@@ -10,14 +10,19 @@
 <main>
     <h1>소리를 따라 손 옮기기</h1>
     <div id="setup" class="setup">
+        <div class="sound">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 18v12h8l12 10V8L14 18z" fill="currentColor"/><path d="M32 17a10 10 0 0 1 0 14M37 11a18 18 0 0 1 0 26" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>
+            <p><strong>이어폰을 끼고 소리를 켜 주세요</strong><br>무음 모드를 끄고 음량을 충분히 높여 주세요.</p>
+        </div>
         <p>이어폰을 양쪽 귀에 끼고, 소리가 움직이는 대로 손을 옮깁니다. 화면을 보지 않아도 됩니다.</p>
         <label><input type="checkbox" id="depth"> 앞뒤 움직임도 넣기 (어려움)</label>
+        <p class="note" id="notice">카메라 영상은 저장하거나 전송하지 않습니다. 손의 관절 좌표만 서버로 보냅니다.</p>
         <button type="button" id="begin">시작</button>
-        <p class="note">카메라 영상은 저장하거나 전송하지 않습니다. 손의 관절 좌표만 서버로 보냅니다.</p>
     </div>
     <p id="status">시작 버튼을 누르면 음성으로 안내합니다.</p>
     <div id="live" role="alert" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
     <button type="button" class="stop" id="stop" hidden>멈추기</button>
+    <p class="note" id="saved" role="status"></p>
     <button type="button" class="stop" id="download" hidden>결과 데이터 받기 (JSON)</button>
     <video id="camera" muted playsinline hidden aria-hidden="true"></video>
 </main>

@@ -1,0 +1,6 @@
+{
+  "name": "handcaptcha-audio",
+  "private": true,
+  "description": "Only needed to keep records (DATABASE_URL). Everything else runs without installing anything.",
+  "dependencies": { "postgres": "3.4.7" }
+}

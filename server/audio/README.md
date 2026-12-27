@@ -61,9 +61,21 @@ node server/audio/browser_check.cjs    # 모든 페이지를 브라우저에서 
 - `gapError`: 끊긴 구간의 오차. 1번은 관절별 오차(앞서간 만큼은 절반만 센다), 2번은 위치 오차, 3번은 둘 중 큰 쪽(`gapErrorByAxis`에 각각)
 - `gapMovement`: 끊긴 동안 실제로 움직인 비율. 1이면 목표만큼, 0이면 멈춤
 
+## 기록 자동 저장 (`records.cjs`)
+
+`DATABASE_URL`(Postgres)이 있으면 참가자가 파일을 보내지 않아도 결과 파일이 서버에 저장된다. 먼저 `npm install --prefix server/audio`가 필요하다. 없으면 저장하지 않고 아래의 받기 버튼만 나온다.
+
+- 시작 전에 화면과 첫 음성으로 저장 사실을 알린다. 그 안내가 끝나기 전에 멈추면 아무것도 저장하지 않는다. 카메라 영상과 이름은 저장하지 않는다.
+- 시도가 끝날 때마다, 그리고 마칠 때 저장한다. 도중에 창을 닫으면 끝낸 시도와 그때까지의 안내 기록만 남는다. 저장하지 못했으면 받기 버튼이 나온다.
+- 주소에 `?p=P01`처럼 참가자 번호를 붙이면 기록에 `participant`로 남는다. 이름은 쓰지 않는다.
+- `/audio-records/`에서 `RECORDS_KEY`로 목록을 보고, 받고, 지울 수 있다. `serverResults`는 서버가 직접 판정한 결과다. 파일의 나머지는 브라우저가 적은 값이므로 `null`이면 서버에서 확인되지 않은 시도다.
+- 설정은 저장소의 `render.yaml`에 있다. 한 학교에서 여러 명이 해도 막히지 않도록 횟수 제한을 늘려 두었다. Render 무료 데이터베이스는 만든 지 30일 뒤 만료되므로 그 전에 전체를 받아 둔다.
+
+시험: `DATABASE_URL=<빈 시험용 DB> RECORDS_KEY=test node server/audio/browser_check.cjs`
+
 ## 결과 파일 (JSON)
 
-끝나거나 멈추면 **결과 데이터 받기** 버튼이 나온다. 파일은 브라우저에서 만들어 그 기기에만 저장되며 카메라 영상과 인증 토큰은 들어 있지 않다.
+자동 저장이 꺼져 있거나 실패하면, 끝나거나 멈춘 뒤 **결과 데이터 받기** 버튼이 나온다. 카메라 영상과 인증 토큰은 들어 있지 않다.
 
 - 최상위: `captcha`, `options`, `outcome`(passed/failed/logged/stopped/error), 시작·종료 시각, `device`(브라우저, 카메라, 소리 지연), `guidance`(나온 음성 안내와 시각)
 - `attempts[]`: 시도별 `result`(점수·실패 이유·지연), `calibration`(보정 때의 손 좌표), `parts`(구간별 전송·응답 시간, 늦게 도착해 잘린 시간 `lateMs`)

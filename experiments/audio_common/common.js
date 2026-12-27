@@ -20,7 +20,8 @@ let run = 0;                     // bumped to cancel everything in flight
 let latest = null;               // newest tracked hand, or null
 let lastSeen = null;             // newest hand that was not null
 let onFrame = null;
-let record = null;               // everything for the downloadable result file
+let record = null;               // everything for the result file
+let keepsRecords = false;        // the server stores result files, and the page says so
 const alive = id => { if (id !== run) throw new Stopped(); };
 
 // ----- speech -----
@@ -275,12 +276,14 @@ const decode = base64 => ctx.decodeAudioData(Uint8Array.from(atob(base64), c => 
 
 async function trial(calibration) {
     const id = run;
+    const own = record;
     const entry = { attempt: record.attempts.length + 1, startedMs: since(), calibration,
         result: { passed: false, reason: 'interrupted' }, parts: [], frames: [] };
     record.attempts.push(entry);
     const { ok, body } = await post('challenge', { calibration, source: 'human', ...page.options?.() });
     alive(id);
     if (!ok) return entry.result = { passed: false, reason: body.error };
+    entry.sessionId = body.sessionId;
     let { part } = body, frames = [], buffer = await decode(part.audio);
     alive(id);
     const zero = ctx.currentTime + .15;
@@ -325,7 +328,7 @@ async function trial(calibration) {
             buffer = await decode(part.audio);
             alive(id);
         }
-    } finally { onFrame = null; silence(); }
+    } finally { onFrame = null; silence(); if (own === record && !own.endedAt) save(own); }
 }
 
 const WHY = {
@@ -343,7 +346,9 @@ async function session() {
     ctx ??= new AudioContext();
     ctx.resume();
     // The first utterance must come straight from the click, or iOS stays silent.
-    await say('카메라를 켤게요. 허용할지 물으면 허용을 눌러 주세요.');
+    await say((record.keep ? '손의 움직임과 결과를 연구용으로 저장해요. 영상은 저장하지 않아요. 원하지 않으면 지금 멈추기를 눌러 주세요. ' : '') +
+        '카메라를 켤게요. 허용할지 물으면 허용을 눌러 주세요.');
+    record.told = true;
     await openCamera(); alive(id);
     const { width, height, frameRate, facingMode } = stream.getVideoTracks()[0].getSettings();
     record.device.camera = { width, height, frameRate, facingMode, userFacing: userFacing() };
@@ -390,7 +395,8 @@ async function attempts(id) {
 }
 
 function newRecord() {
-    return { format: 'handcaptcha-audio', version: 1, captcha: page.mode, options: page.options?.() ?? {},
+    return { format: 'handcaptcha-audio', version: 1, id: newId(), keep: keepsRecords, told: false,
+        participant: new URLSearchParams(location.search).get('p')?.slice(0, 20) || null, captcha: page.mode, options: page.options?.() ?? {},
         startedAt: new Date().toISOString(), endedAt: null, outcome: 'stopped', began: performance.now(),
         device: { userAgent: navigator.userAgent, screen: [screen.width, screen.height] }, guidance: [], attempts: [] };
 }
@@ -400,10 +406,49 @@ function closeRecord() {
     record.durationMs = since();
     // Sound delay as the browser reports it; Bluetooth often adds more.
     record.device.audio = { sampleRate: ctx?.sampleRate, baseLatencySec: ctx?.baseLatency, outputLatencySec: ctx?.outputLatency };
-    byId('download').hidden = !record.attempts.length;
+    if (canSave(record)) save(record);
+    else byId('download').hidden = !record.attempts.length;
+}
+
+// ----- keeping the result file -----
+// Nothing is stored for someone who stops while being told about it.
+const canSave = r => r.keep && r.told;
+// crypto.randomUUID is missing in older Safari.
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b, i) =>
+    ([4, 6, 8, 10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0')).join('');
+const fileOf = ({ began, keep, told, ...data }) => data;
+let saving = Promise.resolve();
+// Called after every attempt and at the end, so a closed tab loses little.
+function save(r) {
+    if (!canSave(r)) return;
+    const json = JSON.stringify(fileOf(r)), final = Boolean(r.endedAt);
+    saving = saving.then(async () => {
+        const plain = new Blob([json]);
+        const body = window.CompressionStream
+            ? await new Response(plain.stream().pipeThrough(new CompressionStream('gzip'))).blob() : plain;
+        for (let tries = 0; tries < (final ? 4 : 1); tries++) {
+            if (tries) await sleep(1500 * tries);
+            try {
+                const response = await fetch('/api/audio/record', { method: 'POST', body });
+                if (response.ok) { if (final && r === record) byId('saved').textContent = '결과가 저장됐습니다. 파일을 따로 보내지 않아도 됩니다.'; return; }
+                if (response.status < 500) break;
+            } catch {}
+        }
+        if (!final || r !== record) return;
+        byId('saved').textContent = '결과를 저장하지 못했습니다. 아래 버튼으로 파일을 받아 보내 주세요.';
+        byId('download').hidden = !r.attempts.length;
+    }).catch(console.error);
+}
+// A closing page may only send a little: everything except the attempts, which
+// were stored as they finished.
+function saveClosing() {
+    if (!record || record.endedAt || !canSave(record)) return;
+    const { attempts, ...rest } = fileOf(record);
+    navigator.sendBeacon?.('/api/audio/record', JSON.stringify({ ...rest, durationMs: since(), leftPage: true,
+        attemptSummary: attempts.map(a => ({ attempt: a.attempt, startedMs: a.startedMs, result: { passed: a.result.passed, reason: a.result.reason } })) }));
 }
 function download() {
-    const { began, ...data } = record;
+    const data = fileOf(record);
     const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
     const link = Object.assign(document.createElement('a'), { href: url,
         download: `handcaptcha-audio-${data.captcha}-${data.startedAt.replace(/[:.]/g, '-')}.json` });
@@ -426,10 +471,16 @@ function finish() {
 
 function start(definition) {
     page = definition;
+    fetch('/api/audio/config').then(r => r.json()).then(({ records }) => {
+        if (!records) return;
+        byId('notice').textContent = '손의 관절 좌표, 결과, 브라우저 정보를 연구용으로 저장합니다. 중간에 멈춰도 그때까지의 기록이 남습니다. 카메라 영상과 이름은 저장하지 않습니다.';
+        keepsRecords = true;
+    }).catch(() => {});
     byId('begin').addEventListener('click', async () => {
         const id = ++run;
         record = newRecord();
         byId('download').hidden = true;
+        byId('saved').textContent = '';
         byId('setup').hidden = true;
         byId('camera').hidden = false;
         byId('stop').hidden = false;
@@ -453,7 +504,8 @@ function start(definition) {
     };
     byId('stop').addEventListener('click', stop);
     document.addEventListener('keydown', event => { if (event.key === 'Escape') stop(); });
-    window.addEventListener('pagehide', () => { if (!byId('stop').hidden) finish(); window.speechSynthesis?.cancel(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveClosing(); });
+    window.addEventListener('pagehide', () => { saveClosing(); if (!byId('stop').hidden) finish(); window.speechSynthesis?.cancel(); });
 }
 
 return { start, Told };

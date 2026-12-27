@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>저장된 기록</title>
+<link rel="stylesheet" href="/audio-common/style.css">
+<style>
+main{width:min(1100px,100%)}
+form{display:flex;gap:10px}
+input{flex:1;min-width:0;min-height:52px;padding:0 14px;border:1px solid var(--border);border-radius:12px;font:inherit}
+button{width:auto;min-height:44px;padding:0 18px;border-radius:12px;font-size:1rem}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.9375rem;background:var(--surface)}
+th,td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
+td button{min-height:36px;padding:0 12px;font-size:.875rem}
+td button+button{margin-left:6px;background:#b91c1c}
+</style>
+</head>
+<body>
+<main>
+    <h1>저장된 기록</h1>
+    <form id="login"><input id="key" type="password" autocomplete="current-password" aria-label="열람 키" placeholder="열람 키 (Render의 RECORDS_KEY)"><button>열기</button></form>
+    <p id="message" role="status"></p>
+    <button type="button" id="all" hidden>전체 받기 (JSON 파일 하나)</button>
+    <div class="scroll" id="list" hidden><table>
+        <thead><tr><th>시각</th><th>참가자</th><th>버전</th><th>결과</th><th>시도</th><th>시도별 결과</th><th>걸린 시간</th><th>기기</th><th></th></tr></thead>
+        <tbody></tbody></table></div>
+</main>
+<script src="/audio-records/records.js"></script>
+</body>
+</html>

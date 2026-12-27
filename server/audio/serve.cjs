@@ -6,10 +6,12 @@ const fs = require('fs');
 const path = require('path');
 const { issueToken } = require('../sessions.cjs');
 const { createAudioRoutes, AUDIO_CLIENT_DIRS } = require('./routes.cjs');
+const { createRecords } = require('./records.cjs');
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const files = new Map();
-for (const [prefix, dir] of Object.entries(AUDIO_CLIENT_DIRS)) for (const name of fs.readdirSync(dir)) {
+for (const [prefix, dir] of Object.entries({ ...AUDIO_CLIENT_DIRS,
+    '/audio-records': path.join(__dirname, '..', '..', 'experiments', 'audio_records') })) for (const name of fs.readdirSync(dir)) {
     if (!TYPES[path.extname(name)]) continue;
     files.set(`${prefix}/${name}`, path.join(dir, name));
     if (name === 'index.html') [prefix, prefix + '/'].forEach(url => files.set(url, path.join(dir, name)));
@@ -28,7 +30,10 @@ const sendJson = (res, status, body) => {
 // AUDIO_EXPORT=0: attack-test target. Clients get only pass/fail and the reason;
 // the scores go to the server log, so an attacker's claimed pass rate can be checked.
 const exportReport = process.env.AUDIO_EXPORT !== '0';
-const audio = createAudioRoutes({ issueToken, readJson, sendJson, exportReport,
+// Keeps every session's result file when a database is configured (see records.cjs).
+const records = process.env.DATABASE_URL
+    ? createRecords({ databaseUrl: process.env.DATABASE_URL, key: process.env.RECORDS_KEY, sendJson }) : null;
+const audio = createAudioRoutes({ issueToken, readJson, sendJson, exportReport, records,
     onResult: ({ fit, ...result }) => console.log('[attempt]', JSON.stringify(result)) });
 
 const server = http.createServer(async (req, res) => {
@@ -51,4 +56,4 @@ if (require.main === module) {
     server.listen(port, process.env.PORT ? '0.0.0.0' : '127.0.0.1', () => console.log(
         `손가락: http://localhost:${port}/audio-finger/\n이어폰: http://localhost:${port}/audio-space/\n섞은 것: http://localhost:${port}/audio-mix/`));
 }
-module.exports = { server, audio, exportReport };
+module.exports = { server, audio, records, exportReport };

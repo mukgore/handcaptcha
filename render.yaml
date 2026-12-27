@@ -1,0 +1,32 @@
+# Render settings for the public audio CAPTCHA site and the database that keeps
+# its records. RECORDS_KEY opens /audio-records/; read it in the Render dashboard.
+databases:
+  - name: handcaptcha-records
+    plan: free
+    region: singapore
+    postgresMajorVersion: "18"
+    databaseName: handcaptcha_records
+    user: handcaptcha_records_user
+    ipAllowList: []
+services:
+  - type: web
+    name: handcaptcha-audio
+    runtime: node
+    plan: free
+    region: singapore
+    branch: claude/audio-captcha
+    buildCommand: npm install --prefix server/audio --omit=dev
+    startCommand: node server/audio/serve.cjs
+    healthCheckPath: /audio-finger/
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: handcaptcha-records
+          property: connectionString
+      - key: RECORDS_KEY
+        generateValue: true
+      # Participants at one school share an address.
+      - key: AUDIO_MAX_CHALLENGES
+        value: "300"
+      - key: AUDIO_MAX_PASSES
+        value: "100"
