@@ -36,3 +36,11 @@ AI(claude 웹 서비스, claude code)는 해당 프로젝트 명세사항을 실
    제72회 경기도과학전람회 우수상 수상 및 경기도 대표 선정(전국과학전람회 출품)
    
    제72회 전국과학전람회 특상 수상(과학기술정보통신부 장관상)
+
+
+
+5. 후속 연구 : 소리를 따라 움직이는 손동작 CAPTCHA
+
+   시각장애인도 사용할 수 있도록 영상을 소리로 바꾼 버전입니다. 설명과 코드는 [claude/audio-captcha 브랜치](https://github.com/mukgore/handcaptcha/tree/claude/audio-captcha/server/audio)에 있습니다.
+
+   기술 보고서(동료 심사를 받지 않음) : 조영준 (2026). 소리를 따라 움직이는 손동작 CAPTCHA (버전 1.0). Zenodo. https://doi.org/10.5281/zenodo.25675709
