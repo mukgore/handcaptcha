@@ -169,7 +169,7 @@ async function loadBase(){
         baseData = await r.json();
     } catch(e){
         try{
-            const r = await fetch('videos/early/landmarks_base.json');
+            const r = await fetch('../videos/early/landmarks_base.json');
             baseData = await r.json();
         } catch(e2){}
     }

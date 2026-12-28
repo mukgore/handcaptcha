@@ -232,7 +232,7 @@ async function loadCameras() {
 // ===== DATA LOADING =====
 async function loadBase(){
     try{ const r = await fetch(VIDEO_BASE+'landmarks_base.json'); baseData = await r.json(); }
-    catch(e){ try{ const r = await fetch('videos/early/landmarks_base.json'); baseData = await r.json(); }catch(e2){} }
+    catch(e){ try{ const r = await fetch('../videos/early/landmarks_base.json'); baseData = await r.json(); }catch(e2){} }
 }
 function getBase(action){
     if(!baseData) return null;

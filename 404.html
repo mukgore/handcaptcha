@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>페이지를 찾을 수 없습니다</title>
+<script>
+// 폴더 정리로 옮긴 파일의 예전 주소를 새 주소로 보낸다.
+(() => {
+    const base = '/handcaptcha/';
+    if (!location.pathname.startsWith(base)) return;
+    const name = decodeURIComponent(location.pathname.slice(base.length));
+    const moved = {
+        'experiment (1).html': 'prototypes/experiment_1.html',
+        'gt_extractor.html': 'tools/gt_extractor.html',
+        'landmarks_base.json': 'videos/early/landmarks_base.json',
+        'left_1_experiment (2).zip': 'videos/archive/left_1_experiment.zip'
+    };
+    for (const page of ['0329_handtest', 'experiment', 'handtest', 'hand_captcha_ab', 'hand_captcha_v2', 'hand_captcha_prod_modified'])
+        moved[page + '.html'] = 'prototypes/' + page + '.html';
+    let target = Object.hasOwn(moved, name) ? moved[name] : null;
+    if (/^custom0[1-8](\.mp4|_landmarks\.json)$/.test(name)) target = 'videos/pool/' + name;
+    if (/^[lr][1-3]_level(1_MCP|2_PIP|3_DIP)\.mp4$/.test(name)) target = 'videos/early/' + name;
+    if (target) location.replace(base + target + location.search + location.hash);
+})();
+</script>
+</head>
+<body>
+<h1>페이지를 찾을 수 없습니다</h1>
+<p><a href="/handcaptcha/hand_captcha_prod.html">손 동작 CAPTCHA 체험하기</a></p>
+</body>
+</html>
