@@ -233,7 +233,7 @@ const ctx = cc.getContext('2d');
 // however many thousand clips the pool grows to without a large upfront load.
 async function loadPoolManifest(){
     try{ const r = await fetch(POOL_BASE+'pool_manifest.json'); poolManifest = await r.json(); }
-    catch(e){ try{ const r = await fetch('pool_manifest.json'); poolManifest = await r.json(); }catch(e2){} }
+    catch(e){ try{ const r = await fetch('../pool_manifest.json'); poolManifest = await r.json(); }catch(e2){} }
 }
 async function loadClipLandmarks(clip){
     if(landmarksCache[clip.clip_id]) return landmarksCache[clip.clip_id];
@@ -242,7 +242,7 @@ async function loadClipLandmarks(clip){
     let d = null;
     try{ const r = await fetch(POOL_BASE + clip.landmarks_file); if(r.ok) d = await r.json(); }catch(e){}
     if(!d){
-        const r = await fetch(clip.landmarks_file);
+        const r = await fetch('../' + clip.landmarks_file);
         if(!r.ok) throw new Error(`landmarks not found: ${clip.landmarks_file}`);
         d = await r.json();
     }
