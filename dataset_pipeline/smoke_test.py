@@ -16,7 +16,7 @@ from dataset_pipeline.stage6_occlusion import generate_occluded_video
 from dataset_pipeline.stage7_gate import gate_clip
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_SMOKE_TEST_VIDEO = os.path.join(REPO_ROOT, "l1_level3_DIP.mp4")
+DEFAULT_SMOKE_TEST_VIDEO = os.path.join(REPO_ROOT, "videos", "early", "l1_level3_DIP.mp4")
 SMOKE_TEST_W3 = 1.95  # arbitrary placeholder ratio, not a validated value
 
 

@@ -135,7 +135,7 @@
 </div>
 
 <script>
-const VIDEO_BASE = 'https://mukgore.github.io/handcaptcha/';
+const VIDEO_BASE = 'https://mukgore.github.io/handcaptcha/videos/early/';
 const ACTIONS_L = ['l1','l2','l3'], ACTIONS_R = ['r1','r2','r3'];
 
 const MATCH_ANGLE_THRESH = 38;      // ← 32 → 38로 더 완화
@@ -169,7 +169,7 @@ async function loadBase(){
         baseData = await r.json();
     } catch(e){
         try{
-            const r = await fetch('landmarks_base.json');
+            const r = await fetch('videos/early/landmarks_base.json');
             baseData = await r.json();
         } catch(e2){}
     }
