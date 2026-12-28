@@ -1,2 +1,84 @@
 <!DOCTYPE html>
-<html><body><h1>Hand CAPTCHA Videos</h1></body></html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>손 동작 CAPTCHA</title>
+<meta name="description" content="화면 속 손동작을 따라 해서 사람임을 확인하는 CAPTCHA">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
+<style>
+:root{--ink:#0f1214;--sub:#4a5257;--line:#d5d9da;--wall:#9a9e9b;--blue:#2563eb;--blue-dark:#1d4ed8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.65 'Noto Sans KR',system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+a{color:inherit;text-underline-offset:4px}
+a:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:78vh;min-height:78svh}
+.intro{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:56px clamp(20px,5vw,80px)}
+h1{margin:0;font-size:clamp(38px,5.4vw,68px);font-weight:900;line-height:1.12;letter-spacing:-.03em}
+.lead{margin:20px 0 36px;font-size:clamp(18px,1.7vw,22px);line-height:1.6;max-width:24em}
+.start{display:inline-block;padding:16px 40px;border-radius:10px;background:var(--blue);color:#fff;font-size:18px;font-weight:700;text-decoration:none}
+.start:hover{background:var(--blue-dark)}
+.note{margin:16px 0 0;color:var(--sub);font-size:15px;max-width:30em}
+figure{margin:0;position:relative;background:var(--wall);overflow:hidden}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+figcaption{position:absolute;left:0;bottom:0;max-width:100%;padding:10px 18px;background:#000;color:#fff;font-size:15px}
+.more{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px;padding:52px clamp(20px,5vw,80px) 64px;border-top:1px solid var(--line)}
+h2{margin:0 0 10px;font-size:20px;font-weight:700;line-height:1.4}
+.more p{margin:0 0 8px}
+.more small{color:var(--sub);font-size:15px}
+.more a{display:inline-block;padding:8px 0;font-weight:500}
+.more a:hover{color:var(--blue)}
+@media(max-width:1000px){
+  main{min-height:0}
+  .intro{padding-block:32px}
+  figure{aspect-ratio:1}
+}
+@media(max-width:760px){
+  main{grid-template-columns:minmax(0,1fr);min-height:0}
+  .intro{padding:40px 20px 36px}
+  .more{grid-template-columns:minmax(0,1fr);gap:32px;padding:40px 20px 48px}
+}
+</style>
+</head>
+<body>
+<main>
+  <section class="intro">
+    <h1>손 동작 CAPTCHA</h1>
+    <p class="lead">화면 속 손동작을 따라 해서 사람임을 확인하는 CAPTCHA</p>
+    <a class="start" href="hand_captcha_prod.html">체험하기</a>
+    <p class="note">손을 인식하기 위해 카메라를 사용합니다. 시작하면 브라우저가 카메라 권한을 묻습니다. 핵심 원리를 확인하는 프로토타입입니다.</p>
+  </section>
+  <figure>
+    <video id="sample" src="videos/pool/custom01.mp4" autoplay muted loop playsinline aria-label="검은 원으로 가운데가 가려진 손이 손가락을 접는 영상"></video>
+    <figcaption>실제 문제 영상. 손의 일부를 원으로 가립니다.</figcaption>
+  </figure>
+</main>
+<div class="more">
+  <section>
+    <h2>제72회 전국과학전람회 특상</h2>
+    <p>과학기술정보통신부 장관상</p>
+    <small>제72회 경기도과학전람회 우수상, 경기도 대표 선정</small>
+  </section>
+  <section>
+    <h2>후속 연구: 소리 CAPTCHA</h2>
+    <p>시각장애인도 사용할 수 있도록 영상을 소리로 바꾼 버전입니다.</p>
+    <a href="https://doi.org/10.5281/zenodo.25675709">기술 보고서 읽기</a><br>
+    <small>동료 심사를 받지 않은 보고서입니다.</small>
+  </section>
+  <section>
+    <h2>코드와 설명</h2>
+    <p>작동 원리와 전체 코드를 공개하고 있습니다.</p>
+    <a href="https://github.com/mukgore/handcaptcha">GitHub에서 보기</a>
+  </section>
+</div>
+<script>
+// 움직임 줄이기를 켠 사용자에게는 자동 재생 대신 재생 버튼을 보여 준다.
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const video = document.getElementById('sample');
+    video.autoplay = false;
+    video.pause();
+    video.controls = true;
+}
+</script>
+</body>
+</html>
