@@ -163,7 +163,7 @@
 </div>
 
 <script>
-const VIDEO_BASE = 'https://mukgore.github.io/handcaptcha/';
+const VIDEO_BASE = 'https://mukgore.github.io/handcaptcha/videos/early/';
 const ACTIONS_L = ['l1','l2','l3'], ACTIONS_R = ['r1','r2','r3'];
 const MATCH_ANGLE_THRESH = 38;
 const THRESHOLD = 0.25;
@@ -232,7 +232,7 @@ async function loadCameras() {
 // ===== DATA LOADING =====
 async function loadBase(){
     try{ const r = await fetch(VIDEO_BASE+'landmarks_base.json'); baseData = await r.json(); }
-    catch(e){ try{ const r = await fetch('landmarks_base.json'); baseData = await r.json(); }catch(e2){} }
+    catch(e){ try{ const r = await fetch('videos/early/landmarks_base.json'); baseData = await r.json(); }catch(e2){} }
 }
 function getBase(action){
     if(!baseData) return null;
