@@ -45,6 +45,7 @@ const { loadClips, REPO_ROOT } = require('./clips.cjs');
 const sessionsStore = require('./sessions.cjs');
 const { findBestSplice } = require('./transitions.cjs');
 const { computeVitalsAdvisory } = require('./vitals.cjs');
+const motionGate = require('./motion_gate.cjs');
 
 const PORT = Number(process.argv[2] || process.env.PORT || 8773);
 const clips = loadClips();
@@ -327,6 +328,7 @@ async function handleSubmit(req, res) {
     const s = scoring.computeScores(segments, session.keyframes);
     const vitals = computeVitalsAdvisory(body.vitalSamples);
     const follow = scoring.motionFollow(segments, session.keyframes);
+    const motion = motionGate.evaluate(segments, session.keyframes, clips);
 
     if (COLLECT_ONLY) {
         const now = Date.now();
@@ -340,7 +342,7 @@ async function handleSubmit(req, res) {
             clips: [...new Set(session.keyframes.map(k => k.clipId))],
             scores: { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor },
             detection: { totalFrames: s.tF, detectedFrames: s.dC, detectionRate: s.dR },
-            advisory: { segmentRamps: advisory, vitals, motionFollow: follow },
+            advisory: { segmentRamps: advisory, vitals, motionFollow: follow }, motion,
             anyReplay,
             segments, // full raw trajectories -- this IS the dataset
         };
@@ -351,9 +353,13 @@ async function handleSubmit(req, res) {
         });
     }
 
-    const passed = s.captcha >= scoring.THRESHOLD && s.meetsSubmetricFloor;
+    const scoreOk = s.captcha >= scoring.THRESHOLD && s.meetsSubmetricFloor;
+    const passed = scoreOk && motion.ok;
     const result = {
         passed, threshold: scoring.THRESHOLD,
+        // Still or moved/warped photo, or any hand that did not do the clip's movement.
+        ...(scoreOk && !motion.ok ? { reason: 'motion_not_followed' } : {}),
+        motion: { ok: motion.ok, r: motion.r, gain: motion.gain, margin: motion.margin },
         scores: { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor },
         detection: { totalFrames: s.tF, detectedFrames: s.dC, detectionRate: s.dR },
         // Advisory only -- see scoring.segmentRampSignature/motionFollow and vitals.cjs's

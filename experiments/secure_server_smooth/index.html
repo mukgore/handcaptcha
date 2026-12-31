@@ -563,6 +563,8 @@ function renderResult(result) {
         v.className = 'verdict fail';
         v.textContent = result.reason === 'replay_detected'
             ? '❌ 차단 (재사용된 궤적으로 판단됨)'
+            : result.reason === 'motion_not_followed'
+            ? '❌ 차단 (영상의 손가락 움직임을 따라 하지 않았어요)'
             : `❌ 차단 (${result.scores.captcha.toFixed(3)} < ${result.threshold})`;
     }
     showScr('screenResult');
