@@ -8,6 +8,7 @@
 | 파일 | 내용 |
 |---|---|
 | `vlm.js` | 영상판 공격 드라이버. `node vlm.js <n> <vlm\|static\|raw\|fill\|blind\|blind2> [base]` |
+| `oracle.js` | 블라인드 **매칭 오라클 탐색** 공격(§3.4). `node oracle.js <n> [base]` |
 | `pre.py` | 가림/비가림 영상에 MediaPipe를 돌려 `raw`/`fill`용 랜드마크(`pre_*.json`) 생성 |
 | `blind.py` | 블라인드(§3.3): 가림 영상 픽셀에서 **전체 펴짐 1개 신호**(`blind_*.json`) |
 | `blind2.py` | 블라인드: 가림 영상 픽셀에서 **손가락별 6개 신호**(`b2_*.json`) |
