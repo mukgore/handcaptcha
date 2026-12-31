@@ -1,6 +1,6 @@
 // Motion-following gate: did the submitted hand actually perform the clip's
 // finger movement? Blocks still photos and photos that are moved, looped or
-// warped in front of a virtual camera (docs/static_photo_defense_2026-12-31.md).
+// warped in front of a virtual camera (docs/static_photo_defense/README.md).
 //
 // Why a separate gate: scoring.computeScores() averages joint-angle error over
 // time and joints, so a hand that never moves still clears 0.25 on clips where
@@ -15,7 +15,8 @@
 //  3. gain = share of the clip's movement that was reproduced (still hand: 0).
 //     margin = r minus the best r against any OTHER clip of the pool, so a
 //     generic movement that fits every clip a little is not accepted.
-// Statistics are averaged over the session's two clips. The cross-clip segment
+//     best = r of the better-followed clip.
+// r, gain and margin are averaged over the session's two clips. The cross-clip segment
 // is skipped (there is no video movement to follow in it).
 'use strict';
 
@@ -23,7 +24,9 @@ const PALM = [0, 5, 9, 13, 17], TIPS = [4, 8, 12, 16, 20];
 const TEMPLATE = [[0, 0], [-.25, -.95], [0, -1], [.2, -.93], [.38, -.8]];
 const MAX_LAG = 20, LAG_STEP = 2; // clip frames (30 fps)
 // Chosen on 18 recorded participants and the photo attacks of round 1; see the doc.
-const LIMITS = { r: 0.40, gain: 0.25, margin: -0.05 };
+// `best` (r of the better of the two clips) was added after a warped photo cleared the
+// averages with two mediocre clips (r .45 and .53).
+const LIMITS = { r: 0.40, gain: 0.25, margin: -0.05, best: 0.70 };
 
 const turn = lm => (lm[5][0]-lm[0][0])*(lm[17][1]-lm[0][1]) - (lm[5][1]-lm[0][1])*(lm[17][0]-lm[0][0]);
 
@@ -95,10 +98,10 @@ function evaluate(segments, keyframes, pool) {
         for (const [id, c] of pool) if (id !== clipId) other = Math.max(other, follow(user, resample(trajectory(c.byMirror.false.frames), user.length)).r);
         perClip.push({ ...own, margin: own.r - other });
     }
-    if (perClip.length < wanted.size) return { ok: false, r: null, gain: null, margin: null, perClip };
+    if (perClip.length < wanted.size) return { ok: false, r: null, gain: null, margin: null, best: null, perClip };
     const mean = k => perClip.reduce((s, c) => s + c[k], 0)/perClip.length;
-    const r = mean('r'), gain = mean('gain'), margin = mean('margin');
-    return { ok: r >= LIMITS.r && gain >= LIMITS.gain && margin >= LIMITS.margin, r, gain, margin, perClip };
+    const r = mean('r'), gain = mean('gain'), margin = mean('margin'), best = Math.max(...perClip.map(c => c.r));
+    return { ok: r >= LIMITS.r && gain >= LIMITS.gain && margin >= LIMITS.margin && best >= LIMITS.best, r, gain, margin, best, perClip };
 }
 
 module.exports = { evaluate, trajectory, resample, follow, LIMITS };

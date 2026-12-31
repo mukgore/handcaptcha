@@ -25,7 +25,7 @@
 // Explicitly OUT OF SCOPE for this research/exhibition-grade server (do not
 // deploy as-is for a real protected action without addressing these):
 //   - No TLS termination (put it behind a reverse proxy).
-//   - No per-IP rate limiting / DDoS protection.
+//   - No DDoS protection beyond the per-address session limit.
 //   - In-memory, single-process session+token+fingerprint store (restart
 //     loses everything; does not horizontally scale -- swap in Redis/a DB
 //     before running more than one instance).
@@ -44,12 +44,18 @@ const scoring = require('./scoring.cjs');
 const { loadClips, REPO_ROOT } = require('./clips.cjs');
 const sessionsStore = require('./sessions.cjs');
 const { findBestSplice } = require('./transitions.cjs');
+const media = require('./media.cjs');
 const { computeVitalsAdvisory } = require('./vitals.cjs');
 const motionGate = require('./motion_gate.cjs');
+const handCheck = require('./hand_check.cjs');
+const cameraCheck = require('./camera_check.cjs');
 
 const PORT = Number(process.argv[2] || process.env.PORT || 8773);
 const clips = loadClips();
 const clipIds = [...clips.keys()];
+// Local tests and the attack harness only: return sub-scores and clip names to the
+// caller. Off in production, where they would let an attacker hill-climb the score.
+const EXPOSE_SCORES = process.env.EXPOSE_SCORES === '1';
 
 // ===== COLLECT_ONLY mode (2차 확장 계획 §C) =====
 // When set, /api/submit never computes a pass/fail verdict or issues a
@@ -67,25 +73,15 @@ if (COLLECT_ONLY) fs.mkdirSync(COLLECT_DIR, { recursive: true });
 // directory listing -- those are read straight off disk by clips.cjs and
 // never touch an HTTP route. This is the actual fix for the vulnerability
 // this whole server exists to close; do not add them back.
-// Unified on smooth (Motion Graphs-style pose-matched splice) as the one
-// production build, 2026-12-19: across all 8-clip pairings it never scores
-// worse than the arbitrary-cut "crossfade" build at the single cross-clip
-// junction and sometimes meaningfully better (server/transitions.cjs), at
-// zero cost to any of this server's security properties (splice-point choice
-// never touches scoring/verification/serial-reveal/replay-detection). The
-// old root-only "secure_server" build (a stale duplicate of crossfade, kept
-// only extra debug logging) is retired; '' and '/smooth' now alias the same
-// directory. '/crossfade' stays mounted, unadvertised, purely so
-// attack-harness/experiments can still run an ablation comparison against
-// the old splice behavior -- it is not meant to be a second public link.
+// The pool's .mp4 files are not whitelisted either (they were until 2026-12-31):
+// video reaches a browser only through /api/media, one encrypted segment at a time.
+// The /lab usability variants and the /crossfade ablation build were written for the
+// old whole-clip API and are no longer served; use commit 7b9ed74 to run them.
 const CLIENT_DIRS = {
     '': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
     '/smooth': path.join(REPO_ROOT, 'experiments', 'secure_server_smooth'),
-    '/crossfade': path.join(REPO_ROOT, 'experiments', 'secure_server_crossfade'),
-    // UI-only usability variants over the smooth build (same API, same scoring).
-    '/lab': path.join(REPO_ROOT, 'experiments', 'usability_lab'),
 };
-const STATIC_TYPES = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mp4':'video/mp4', '.png':'image/png' };
+const STATIC_TYPES = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.png':'image/png' };
 function buildStaticAllowList() {
     const allow = new Map(); // url path -> absolute file path
     for (const [prefix, dir] of Object.entries(CLIENT_DIRS)) {
@@ -98,12 +94,8 @@ function buildStaticAllowList() {
     }
     allow.set('/', path.join(CLIENT_DIRS[''], 'index.html'));
     // Shared non-secret UI asset (onboarding illustration), too large to
-    // comfortably inline x3 into every client build -- same "public by
-    // design" status as the pool's .mp4 files, just not per-session data.
+    // comfortably inline into the client build.
     allow.set('/assets/intro-illustration.png', path.join(REPO_ROOT, 'experiments', 'first-use', 'intro-illustration.png'));
-    for (const clip of clips.values()) {
-        allow.set('/video/' + clip.videoFile, path.join(REPO_ROOT, clip.videoFile));
-    }
     return allow;
 }
 const staticAllow = buildStaticAllowList();
@@ -113,29 +105,8 @@ function serveStatic(req, res, urlPath) {
     if (!file) { res.writeHead(404); res.end(); return; }
     fs.stat(file, (err, info) => {
         if (err || !info.isFile()) { res.writeHead(404); res.end(); return; }
-        // .mp4/.png are the same public, unchanging-per-clip assets regardless
-        // of who's asking (ground truth itself is never served this way --
-        // see clips.cjs/ANSWERS_DIR) -- caching them avoids a fresh disk read
-        // + full round trip on every single seek, which was plausibly
-        // starving beginNextTransition()'s playback deadline under repeated
-        // re-seeking. Client/API routes stay no-store so iterative testing
-        // never sees a stale page.
-        const cacheable = path.extname(file) === '.mp4' || path.extname(file) === '.png';
         const headers = { 'Content-Type': STATIC_TYPES[path.extname(file)] || 'application/octet-stream',
-            'Cache-Control': cacheable ? 'public, max-age=3600' : 'no-store' };
-        const range = req.headers.range;
-        if (range && path.extname(file) === '.mp4') {
-            const m = /^bytes=(\d+)-(\d*)$/.exec(range);
-            if (m) {
-                const start = Number(m[1]), end = m[2] ? Math.min(info.size-1, Number(m[2])) : info.size-1;
-                headers['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
-                headers['Accept-Ranges'] = 'bytes';
-                headers['Content-Length'] = end-start+1;
-                res.writeHead(206, headers);
-                fs.createReadStream(file, { start, end }).pipe(res);
-                return;
-            }
-        }
+            'Cache-Control': path.extname(file) === '.png' ? 'public, max-age=3600' : 'no-store' };
         headers['Content-Length'] = info.size;
         res.writeHead(200, headers);
         fs.createReadStream(file).pipe(res);
@@ -157,9 +128,30 @@ function sendJson(res, status, obj) {
     res.end(body);
 }
 
-function publicDescriptor(kf, idx) {
-    if (!kf) return null;
-    return { idx, videoFile: kf.videoFile, mirror: kf.mirror, time: kf.time, fps: kf.fps, width: kf.width, height: kf.height };
+// What the browser gets about a stage: no clip name, no position in the clip.
+// `key` opens this stage's video segment (/api/media/<session>/<idx>).
+function publicDescriptor(session, idx) {
+    const kf = session.keyframes[idx], seg = segmentFor(session.keyframes, idx);
+    return { idx, mirror: kf.mirror, kind: seg.from === seg.to ? 'still' : 'motion',
+        seconds: (seg.to - seg.from)/30, key: session.mediaKeys[idx].toString('base64'),
+        ...(EXPOSE_SCORES ? { debug: { clipId: kf.clipId, from: seg.from, to: seg.to } } : {}) };
+}
+
+// The video of stage idx: the movement from the previous pose to this one, or a
+// still of this pose when there is none (first pose of each clip).
+function segmentFor(keyframes, idx) {
+    const kf = keyframes[idx], prev = keyframes[idx - 1];
+    return { clipId: kf.clipId, videoPath: path.join(REPO_ROOT, clips.get(kf.clipId).videoFile),
+        from: prev && prev.clipId === kf.clipId ? prev.videoFrame : kf.videoFrame, to: kf.videoFrame };
+}
+// Every segment any session can ask for.
+function allSegments() {
+    const all = new Map();
+    for (const a of clipIds) for (const b of clipIds) if (a !== b) for (const hand of ['Left', 'Right']) {
+        const k = buildKeyframes([a, b], hand);
+        k.forEach((_, i) => { const s = segmentFor(k, i); all.set(`${s.clipId}:${s.from}:${s.to}`, s); });
+    }
+    return [...all.values()];
 }
 
 // ===== /api/challenge =====
@@ -169,13 +161,10 @@ function pickTwoClipIds() {
     const b = pool.splice(Math.floor(Math.random()*pool.length), 1)[0];
     return [a, b];
 }
-// transitionMode: 'crossfade' (today's/original behavior: the cross-clip
-// splice lands wherever findKeyframes() already put each clip's own first/
-// last keyframe, an arbitrary cut) or 'smooth' (Motion Graphs-style: search
-// a window near each clip's natural end/start for the closest-pose pair and
-// splice there instead -- see transitions.cjs). Only the ONE cross-clip
+// The cross-clip splice uses the closest-pose pair in a window near each clip's
+// natural end/start (Motion Graphs-style, see transitions.cjs). Only the ONE cross-clip
 // boundary is affected; every other keyframe is unchanged either way.
-function buildKeyframes(clipIdsForSession, handLabel, transitionMode) {
+function buildKeyframes(clipIdsForSession, handLabel) {
     const perClip = clipIdsForSession.map(clipId => {
         const clip = clips.get(clipId);
         const mirror = clip.handedness !== handLabel;
@@ -183,7 +172,7 @@ function buildKeyframes(clipIdsForSession, handLabel, transitionMode) {
         return { clipId, clip, mirror, data, idxs: clip.keyframeIdxs.filter(fi => fi < data.frames.length) };
     }).filter(c => c.idxs.length > 0);
 
-    if (transitionMode === 'smooth' && perClip.length === 2 && perClip[0].idxs.length >= 2 && perClip[1].idxs.length >= 2) {
+    if (perClip.length === 2 && perClip[0].idxs.length >= 2 && perClip[1].idxs.length >= 2) {
         const [a, b] = perClip;
         const best = findBestSplice(a.data.frames, b.data.frames);
         const aPrev = a.idxs[a.idxs.length - 2], bNext = b.idxs[1];
@@ -197,12 +186,11 @@ function buildKeyframes(clipIdsForSession, handLabel, transitionMode) {
     }
 
     const keyframes = [];
-    for (const { clipId, clip, mirror, data, idxs } of perClip) {
-        const { frames, origIdx, fps, width, height } = data;
+    for (const { clipId, mirror, data, idxs } of perClip) {
+        const { frames, origIdx } = data;
         for (const fi of idxs) {
             keyframes.push({
-                clipId, videoFile: clip.videoFile, mirror, frameIdx: fi,
-                time: (origIdx[fi] ?? fi) / fps, fps, width, height,
+                clipId, mirror, frameIdx: fi, videoFrame: origIdx[fi] ?? fi,
                 allBaseLm: frames, // private: never serialized to a client
             });
         }
@@ -211,11 +199,12 @@ function buildKeyframes(clipIdsForSession, handLabel, transitionMode) {
 }
 
 async function handleChallenge(req, res) {
+    if (!sessionsStore.allowChallenge(clientAddress(req))) return sendJson(res, 429, { error: 'too_many_attempts' });
     const body = await readJson(req);
+    if (cameraCheck.isVirtualName(body.camera)) return sendJson(res, 403, { error: 'virtual_camera' });
     const handLabel = body.hand === 'left' ? 'Left' : 'Right';
-    const transitionMode = body.transitionMode === 'smooth' ? 'smooth' : 'crossfade';
     if (clipIds.length < 2) return sendJson(res, 500, { error: 'pool_too_small' });
-    const keyframes = buildKeyframes(pickTwoClipIds(), handLabel, transitionMode);
+    const keyframes = buildKeyframes(pickTwoClipIds(), handLabel);
     if (keyframes.length < 2) return sendJson(res, 500, { error: 'keyframe_build_failed' });
     const sessionId = sessionsStore.createSession(keyframes);
     const session = sessionsStore.getSession(sessionId);
@@ -227,18 +216,42 @@ async function handleChallenge(req, res) {
     // decision. `stageStartedAt[0]` anchors the per-stage timing features
     // (see §C's "temporal feature logging, no penalty formula yet" scope).
     session.source = typeof body.source === 'string' ? body.source.slice(0, 64) : 'unknown';
-    session.transitionMode = transitionMode;
+    session.mediaKeys = keyframes.map(() => crypto.randomBytes(32));
+    session.mediaReads = keyframes.map(() => 0);
+    session.segments = [];
+    session.light = cameraCheck.lightSequence();
     session.stageStartedAt = [Date.now()];
     session.stageConfirmedAt = [];
     sendJson(res, 200, {
         sessionId,
         totalKeyframes: keyframes.length,
-        current: publicDescriptor(keyframes[0], 0),
+        light: session.light,
+        current: publicDescriptor(session, 0),
     });
 }
 
 // ===== /api/match (serial reveal + rate limit happens here) =====
 const REQUIRED_CONSECUTIVE_MATCHES = 2; // ~= original 200ms hold at ~120-250ms poll cadence
+// A movement recording is handed in with the reply that clears its stage, before the
+// next video segment is unlocked. Without this an attacker could clear the poses,
+// keep all the video and work out the movement at leisure before /api/submit.
+const MAX_SEGMENT_FRAMES = 2400;
+const isHand = lm => Array.isArray(lm) && lm.length === scoring.LN.length &&
+    lm.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) < 4 && Math.abs(p[1]) < 4);
+const sameHand = (a, b) => a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]);
+function checkedSegment(session, idx, frames, lm) {
+    if (!Array.isArray(frames) || frames.length < 3 || frames.length > MAX_SEGMENT_FRAMES) return null;
+    let last = -1;
+    for (const f of frames) {
+        if (!f || !Number.isFinite(f.t) || f.t < last || (f.lm != null && !isHand(f.lm))) return null;
+        last = f.t;
+    }
+    const seconds = publicDescriptor(session, idx).seconds, elapsed = Date.now() - session.stageStartedAt[idx];
+    if (last > elapsed + 500 || last < seconds*900) return null;       // recorded in real time, for the whole video
+    if (!frames.slice(-5).some(f => f.lm && sameHand(f.lm, lm))) return null; // ends in the pose being checked
+    return { fromKf: idx - 1, toKf: idx, frames: frames.map(f => ({ t: f.t, lm: f.lm ?? null })) };
+}
+
 async function handleMatch(req, res) {
     const body = await readJson(req);
     const session = sessionsStore.getSession(body.sessionId);
@@ -252,18 +265,27 @@ async function handleMatch(req, res) {
     // no pose question, changes no state.
     if (idx > 0 && body.kfIdx === idx - 1) {
         const done = idx >= session.keyframes.length;
-        return sendJson(res, 200, { matched: true, advanced: true, done, next: done ? null : publicDescriptor(session.keyframes[idx], idx) });
+        return sendJson(res, 200, { matched: true, advanced: true, done, next: done ? null : publicDescriptor(session, idx) });
     }
+    const now = Date.now(), stage = segmentFor(session.keyframes, idx);
+    if (now - session.stageStartedAt[idx] > sessionsStore.MAX_STAGE_MS) return sendJson(res, 429, { matched: false, limited: true, reason: 'attempt_cap' });
+    // The segment's video cannot have finished playing yet.
+    if (now - session.stageStartedAt[idx] < (stage.to - stage.from)/30*900) return sendJson(res, 200, { matched: false });
     const attempt = sessionsStore.noteMatchAttempt(session, idx);
     if (!attempt.ok) return sendJson(res, 429, { matched: false, limited: true, reason: attempt.reason });
 
     const target = session.keyframes[idx];
-    const lm = Array.isArray(body.lm) ? body.lm : null;
-    const matched = !!(lm && lm.length === scoring.LN.length && scoring.isMatch(lm, target.allBaseLm[target.frameIdx]));
+    const lm = isHand(body.lm) ? body.lm : null;
+    const matched = !!(lm && scoring.isMatch(lm, target.allBaseLm[target.frameIdx]));
 
     if (!matched) { session.consecutiveMatches = 0; return sendJson(res, 200, { matched: false }); }
     session.consecutiveMatches++;
     if (session.consecutiveMatches < REQUIRED_CONSECUTIVE_MATCHES) return sendJson(res, 200, { matched: true, holding: true });
+    if (idx > 0) {
+        const segment = checkedSegment(session, idx, body.frames, lm);
+        if (!segment) return sendJson(res, 200, { matched: true, holding: true }); // recording missing or not usable
+        session.segments[idx - 1] = segment;
+    }
 
     session.consecutiveMatches = 0;
     session.stageConfirmedAt[idx] = Date.now();
@@ -272,7 +294,7 @@ async function handleMatch(req, res) {
     const done = session.currentIdx >= session.keyframes.length;
     sendJson(res, 200, {
         matched: true, advanced: true, done,
-        next: done ? null : publicDescriptor(session.keyframes[session.currentIdx], session.currentIdx),
+        next: done ? null : publicDescriptor(session, session.currentIdx),
     });
 }
 
@@ -291,7 +313,7 @@ async function handleSubmit(req, res) {
     }
     session.submitted = true;
 
-    const segments = Array.isArray(body.segments) ? body.segments : [];
+    const segments = session.segments; // handed in stage by stage, see checkedSegment()
     const advisory = [];
     let anyReplay = false;
     for (const seg of segments) {
@@ -310,10 +332,6 @@ async function handleSubmit(req, res) {
         const isReplay = !!(fp && sessionsStore.isReplay(replayKeyClip, replayKeyFrom, replayKeyTo, fp));
         if (isReplay) {
             anyReplay = true;
-            // COLLECT_ONLY: don't abort -- a repeat is itself a labeled data
-            // point we want (and know is a repeat). Outside COLLECT_ONLY,
-            // this is still the real security gate: reject immediately.
-            if (!COLLECT_ONLY) return sendJson(res, 200, { passed: false, reason: 'replay_detected' });
         }
 
         let baseSeg;
@@ -329,6 +347,8 @@ async function handleSubmit(req, res) {
     const vitals = computeVitalsAdvisory(body.vitalSamples);
     const follow = scoring.motionFollow(segments, session.keyframes);
     const motion = motionGate.evaluate(segments, session.keyframes, clips);
+    const hand = handCheck.evaluate(segments);
+    const camera = cameraCheck.evaluate(body.camera, session.light);
 
     if (COLLECT_ONLY) {
         const now = Date.now();
@@ -336,13 +356,13 @@ async function handleSubmit(req, res) {
             (session.stageConfirmedAt[i] != null && session.stageStartedAt[i] != null)
                 ? session.stageConfirmedAt[i] - session.stageStartedAt[i] : null);
         const record = {
-            sessionId: body.sessionId, source: session.source, transitionMode: session.transitionMode, loggedAt: now,
+            sessionId: body.sessionId, source: session.source, loggedAt: now,
             totalElapsedMs: now - session.stageStartedAt[0],
             stageDurationsMs,
             clips: [...new Set(session.keyframes.map(k => k.clipId))],
             scores: { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor },
             detection: { totalFrames: s.tF, detectedFrames: s.dC, detectionRate: s.dR },
-            advisory: { segmentRamps: advisory, vitals, motionFollow: follow }, motion,
+            advisory: { segmentRamps: advisory, vitals, motionFollow: follow }, motion, hand, camera,
             anyReplay,
             segments, // full raw trajectories -- this IS the dataset
         };
@@ -354,42 +374,43 @@ async function handleSubmit(req, res) {
     }
 
     const scoreOk = s.captcha >= scoring.THRESHOLD && s.meetsSubmetricFloor;
-    const passed = scoreOk && motion.ok;
-    const result = {
-        passed, threshold: scoring.THRESHOLD,
-        // Still or moved/warped photo, or any hand that did not do the clip's movement.
-        ...(scoreOk && !motion.ok ? { reason: 'motion_not_followed' } : {}),
-        motion: { ok: motion.ok, r: motion.r, gain: motion.gain, margin: motion.margin },
-        scores: { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor },
+    const passed = scoreOk && motion.ok && hand.ok && camera.ok && !anyReplay;
+    const reason = !camera.ok ? 'camera_not_live' : anyReplay ? 'replay_detected' : !motion.ok ? 'motion_not_followed' : !hand.ok ? 'hand_not_natural' : !scoreOk ? 'low_score' : null;
+    const round = v => v == null ? null : +v.toFixed(3);
+    const scores = { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor };
+    // One line per finished attempt for the operator (Render logs). No coordinates, no address.
+    console.log('[verdict] ' + JSON.stringify({ passed, reason, source: session.source, clips: [...new Set(session.keyframes.map(k => k.clipId))],
+        score: round(s.captcha), r: round(motion.r), gain: round(motion.gain), margin: round(motion.margin), best: round(motion.best), palm: round(hand.palm), joint: round(hand.joint), detection: round(s.dR),
+        camera: { pairs: camera.pairs, same: round(camera.sameShare), lightR: round(camera.light?.r), lightStrength: round(camera.light?.strength) },
+        seconds: Math.round((Date.now() - session.stageStartedAt[0])/1000) }));
+    const result = { passed, ...(passed ? {} : { reason: 'not_verified' }) };
+    if (EXPOSE_SCORES) Object.assign(result, { reason, scoreOk, scores, threshold: scoring.THRESHOLD, motion, hand, camera,
         detection: { totalFrames: s.tF, detectedFrames: s.dC, detectionRate: s.dR },
-        // Advisory only -- see scoring.segmentRampSignature/motionFollow and vitals.cjs's
-        // doc comments. Not used to gate pass/fail; surfaced so the attack
-        // harness can measure whether any of it usefully separates humans
-        // from a given attacker before ever being promoted to a real check.
-        advisory: { segmentRamps: advisory, vitals, motionFollow: follow },
-    };
+        // Advisory only -- see scoring.segmentRampSignature/motionFollow and vitals.cjs.
+        advisory: { segmentRamps: advisory, vitals, motionFollow: follow } });
     if (passed) result.token = sessionsStore.issueToken(body.sessionId);
     sendJson(res, 200, result);
 }
 
-// ===== /api/pool-videos (prefetch hint, not part of the challenge state
-// machine) =====
-// Lists every clip's .mp4 filename so the client can warm the browser's HTTP
-// cache for the whole pool right after page load, instead of only starting
-// the network fetch for a clip the instant a transition needs it (the cause
-// of the visible mid-session delay/black-flash -- see
-// docs/security_remediation_2026-12-17.md §2.2's "후속 발견"). Safe to expose in full:
-// every file here is already independently servable at /video/<file> with no
-// session or challenge state at all (see buildStaticAllowList above), so an
-// attacker already has unauthenticated access to the entire set; this only
-// saves them (and real users) the trivial enumeration step. It does NOT
-// reveal which two clips a given session drew, their order, mirroring, or
-// any landmark/answer data -- that still only arrives through the existing
-// serial-reveal /api/match flow.
-let poolVideoFilesCache = null;
-function handlePoolVideos(req, res) {
-    if (!poolVideoFilesCache) poolVideoFilesCache = [...new Set([...clips.values()].map(c => c.videoFile))];
-    sendJson(res, 200, { videoFiles: poolVideoFilesCache });
+// ===== /api/media/<session>/<idx> =====
+// The current stage's segment, or the next one ahead of time so that the browser
+// has it ready; without its key (publicDescriptor) the latter is unreadable.
+const MAX_MEDIA_READS = 6;
+function handleMedia(req, res, urlPath) {
+    const m = /^\/api\/media\/([0-9a-f]{32})\/(\d{1,2})$/.exec(urlPath);
+    const session = m && sessionsStore.getSession(m[1]), idx = m && Number(m[2]);
+    if (!session || session.submitted || idx >= session.keyframes.length || idx > session.currentIdx + 1) return sendJson(res, 404, { error: 'not_available' });
+    if (++session.mediaReads[idx] > MAX_MEDIA_READS) return sendJson(res, 429, { error: 'too_many_reads' });
+    const body = media.seal(segmentFor(session.keyframes, idx), session.mediaKeys[idx]);
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Length': body.length });
+    res.end(body);
+}
+
+// Render sits behind Cloudflare, which overwrites CF-Connecting-IP; a client can
+// only forge the left part of X-Forwarded-For, never its last entry.
+function clientAddress(req) {
+    const h = req.headers;
+    return h['cf-connecting-ip'] || String(h['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress;
 }
 
 async function handleConsume(req, res) {
@@ -408,7 +429,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'POST' && u.pathname === '/api/match') return await handleMatch(req, res);
         if (req.method === 'POST' && u.pathname === '/api/submit') return await handleSubmit(req, res);
         if (req.method === 'POST' && u.pathname === '/api/consume') return await handleConsume(req, res);
-        if (req.method === 'GET' && u.pathname === '/api/pool-videos') return handlePoolVideos(req, res);
+        if (req.method === 'GET' && u.pathname.startsWith('/api/media/')) return handleMedia(req, res, u.pathname);
         if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, u.pathname);
         res.writeHead(405); res.end();
     } catch (e) {
@@ -423,5 +444,10 @@ const server = http.createServer(async (req, res) => {
 // ("No open ports detected on 0.0.0.0"). Fine for this research/demo server
 // either way locally; the difference only matters for hosted deployment.
 const HOST = process.env.HOST || '0.0.0.0';
-server.listen(PORT, HOST, () => console.log(`listening on ${HOST}:${PORT}`));
+// `--build` (from fetch_answers.cjs): only cut the video segments. A normal start cuts
+// whatever is missing, so local runs need no separate step.
+media.build(allSegments()).then(() => {
+    if (process.argv.includes('--build')) process.exit(0);
+    server.listen(PORT, HOST, () => console.log(`listening on ${HOST}:${PORT}`));
+}).catch(e => { console.error('[media] build failed', e); process.exit(1); });
 module.exports = server;

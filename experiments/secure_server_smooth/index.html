@@ -67,6 +67,7 @@
         @keyframes spin{to{transform:rotate(360deg)}}
         .result-card{background:var(--surface);border-radius:var(--radius);box-shadow:var(--shadow);padding:32px;max-width:480px;width:100%}
         .result-card h2{font-size:20px;font-weight:700;margin-bottom:20px;text-align:center}
+        .score-row[hidden],.score-final[hidden]{display:none}
         .score-row{display:flex;justify-content:space-between;padding:10px 0;font-size:14px;border-bottom:1px solid var(--border)}
         .score-row:last-child{border-bottom:none}
         .score-row .label{color:var(--text-secondary)}.score-row .value{font-weight:600}
@@ -146,7 +147,7 @@
             <rect x="5" y="10" width="14" height="11" rx="2"/>
             <path d="M8 10V7a4 4 0 1 1 8 0v3"/>
         </svg>
-        <span>손동작 분석에는 관절 데이터를 사용합니다. 카메라 영상은 저장하거나 전송하지 않습니다.</span>
+        <span>관절 좌표, 카메라 이름, 손 색의 평균값만 서버로 보냅니다. 카메라 영상은 저장하거나 전송하지 않습니다.</span>
     </p>
 </main>
 
@@ -309,7 +310,6 @@ const MASK_INSTRUCTION_MS = 2000;
 const PALM_HINT = '손바닥을 보여주면 곧 시작해요.';
 const MASK_HINT = '검은 원 밖으로 보이는 손가락을 보고, 영상 속 손동작을 따라 해 주세요.';
 const MATCH_POLL_INTERVAL_MS = 180;
-const TRANSITION_MODE = 'smooth';
 // Bumped from 12000: a real session's failure log showed rv fully loaded
 // (readyState 4, no error) by the time the timeout fired anyway -- the
 // first cross-clip video switch is the one place video decoding and
@@ -385,81 +385,63 @@ async function api(path, body, signal) {
     return { status: r.status, body: await r.json() };
 }
 
-// Clips are downloaded whole and played from memory, so a slow or dropped line can
-// no longer blank the video in the middle of a session. Downloading all of them at
-// once used to starve the one clip the person was waiting for: now the pool is
-// fetched one at a time, and a clip that is needed goes first. Every pool .mp4 is
-// already public at /video/<file>, so this reveals nothing about THIS session.
+// Video arrives one encrypted segment per stage (server/media.cjs). The next
+// segment is downloaded ahead of time so a slow line does not delay the movement,
+// but it can only be opened with the key the server sends once this stage is matched.
 const CLIP_STALL_MS = [5000, 8000, 12000]; // no new bytes for this long: drop it and ask again
-const clipUrls = new Map(), clipLoads = new Map();
-let neededClips = 0, idleLoad = null;
+let sealed = new Map(), opened = new Map(); // stage index -> Promise
 
-async function downloadClip(file, stallMs, control) {
+async function downloadSegment(idx, stallMs) {
+    const control = new AbortController();
     let timer;
     const alive = () => { clearTimeout(timer); timer = setTimeout(() => control.abort(new Error('Clip download stalled')), stallMs); };
     alive();
     try {
-        const r = await fetch('/video/' + encodeURIComponent(file), { signal: control.signal });
+        const r = await fetch(`/api/media/${sessionId}/${idx}`, { signal: control.signal, cache: 'no-store' });
         if (!r.ok) throw new Error('Clip download failed: ' + r.status);
-        if (!r.body) return await r.blob();
+        if (!r.body) return await r.arrayBuffer();
         const reader = r.body.getReader(), parts = [];
         for (let part = await reader.read(); !part.done; part = await reader.read()) { alive(); parts.push(part.value); }
-        return new Blob(parts, { type: 'video/mp4' });
+        return await new Blob(parts).arrayBuffer();
     } finally { clearTimeout(timer); }
 }
-
-function loadClip(file, idle = false) {
-    if (clipUrls.has(file)) return Promise.resolve(clipUrls.get(file));
-    const running = clipLoads.get(file);
-    if (running) {
-        if (!idle) running.idle = false; // it is needed now: do not give way to others any more
-        return running.promise;
-    }
-    const load = { idle, control: null };
-    load.promise = (async () => {
-        for (let attempt = 0; ; attempt++) {
-            load.control = new AbortController();
-            try {
-                const url = URL.createObjectURL(await downloadClip(file, CLIP_STALL_MS[attempt], load.control));
-                clipUrls.set(file, url);
-                return url;
-            } catch (error) {
-                if (load.idle || attempt === CLIP_STALL_MS.length - 1) throw error;
-                await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+function fetchSegment(idx) {
+    if (!sealed.has(idx)) {
+        const store = sealed;
+        const load = (async () => {
+            for (let attempt = 0; ; attempt++) {
+                try { return await downloadSegment(idx, CLIP_STALL_MS[attempt]); }
+                catch (error) {
+                    if (attempt === CLIP_STALL_MS.length - 1) throw error;
+                    await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+                }
             }
-        }
-    })().finally(() => clipLoads.delete(file));
-    clipLoads.set(file, load);
-    return load.promise;
+        })();
+        load.catch(() => store.delete(idx));
+        store.set(idx, load);
+    }
+    return sealed.get(idx);
 }
-
-// Resolves to a playable address; the plain URL is the last resort.
-async function needClip(file) {
-    neededClips++;
-    if (idleLoad && idleLoad !== file) {
-        const other = clipLoads.get(idleLoad);
-        if (other?.idle) other.control.abort();
+function openSegment(kf) {
+    if (!opened.has(kf.idx)) {
+        const store = opened;
+        const load = (async () => {
+            const body = new Uint8Array(await fetchSegment(kf.idx));
+            const raw = Uint8Array.from(atob(kf.key), c => c.charCodeAt(0));
+            const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+            const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: body.subarray(0, 12) }, key, body.subarray(12));
+            const size = new DataView(plain).getUint32(0);
+            return URL.createObjectURL(new Blob([new Uint8Array(plain, 4, size)], { type: 'video/mp4' }));
+        })();
+        load.catch(() => store.delete(kf.idx));
+        store.set(kf.idx, load);
     }
-    try { return await loadClip(file); }
-    catch { return '/video/' + encodeURIComponent(file); }
-    finally { neededClips--; }
+    return opened.get(kf.idx);
 }
-
-(async () => {
-    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-    let files = [];
-    for (let attempt = 0; attempt < 3 && !files.length; attempt++) {
-        try { files = (await (await fetch('/api/pool-videos')).json()).videoFiles; } catch { await pause(2000); }
-    }
-    for (let failures = 0; failures < 10;) {
-        const file = files.find(f => !clipUrls.has(f));
-        if (!file) return;
-        if (neededClips) { await pause(200); continue; }
-        idleLoad = file;
-        try { await loadClip(file, true); } catch { if (!neededClips) { failures++; await pause(1000); } }
-        idleLoad = null;
-    }
-})();
+function dropSegments() {
+    for (const load of opened.values()) load.then(url => URL.revokeObjectURL(url), () => {});
+    sealed = new Map(); opened = new Map();
+}
 
 function updateProgress(step) {
     progressBar.setAttribute('aria-valuemax', totalKeyframes);
@@ -505,7 +487,7 @@ function showScr(id) {
 }
 
 async function finishAndSubmit() {
-    const { body: result } = await api('/api/submit', { sessionId, segments, vitalSamples });
+    const { body: result } = await api('/api/submit', { sessionId, vitalSamples, camera: cameraReport });
     renderResult(result);
 }
 
@@ -522,7 +504,7 @@ function downloadResultFile(result) {
 }
 
 function renderResult(result) {
-    const payload = { sessionId, selectedHand, transitionMode: TRANSITION_MODE, segments, sessionLog, result };
+    const payload = { sessionId, selectedHand, segments, sessionLog, result };
     byId('downloadResult').onclick = () => downloadResultFile(payload);
 
     // COLLECT_ONLY server mode: {logged, scores, detection, anyReplay}, no
@@ -544,28 +526,28 @@ function renderResult(result) {
         return;
     }
 
+    // Production returns the verdict only; sub-scores would let a program tune itself (EXPOSE_SCORES).
+    document.querySelectorAll('.score-row,.score-final').forEach(row => { row.hidden = !result.scores; });
     byId('resultTitle').textContent = '📊 CAPTCHA 결과 (서버 판정)';
-    byId('resSegments').textContent = `${segments.length}개 전환 구간`;
-    byId('resDetection').textContent = `${result.detection.detectedFrames}/${result.detection.totalFrames}`;
-    byId('resDtwAngle').textContent = (result.scores.dtw_angle ?? 0).toFixed(3);
-    byId('resAccel').textContent = (result.scores.accel ?? 0).toFixed(3);
-    byId('resAngle').textContent = (result.scores.angle ?? 0).toFixed(3);
-    byId('resFinal').textContent = (result.scores.captcha ?? 0).toFixed(3);
+    if (result.scores) {
+        byId('resSegments').textContent = `${segments.length}개 전환 구간`;
+        byId('resDetection').textContent = `${result.detection.detectedFrames}/${result.detection.totalFrames}`;
+        byId('resDtwAngle').textContent = (result.scores.dtw_angle ?? 0).toFixed(3);
+        byId('resAccel').textContent = (result.scores.accel ?? 0).toFixed(3);
+        byId('resAngle').textContent = (result.scores.angle ?? 0).toFixed(3);
+        byId('resFinal').textContent = (result.scores.captcha ?? 0).toFixed(3);
+    }
 
     const v = byId('verdict');
     if (result.passed) {
         v.className = 'verdict pass';
-        v.textContent = `✅ 통과 (${result.scores.captcha.toFixed(3)} ≥ ${result.threshold})`;
+        v.textContent = '✅ 통과';
         api('/api/consume', { token: result.token }).then(({body: consumed}) => {
             byId('protectedActionMsg').textContent = consumed.ok ? `보호 동작: ${consumed.demoProtectedAction}` : `토큰 소비 실패: ${consumed.reason}`;
         }).catch(() => { byId('protectedActionMsg').textContent = '보호 동작 호출 실패'; });
     } else {
         v.className = 'verdict fail';
-        v.textContent = result.reason === 'replay_detected'
-            ? '❌ 차단 (재사용된 궤적으로 판단됨)'
-            : result.reason === 'motion_not_followed'
-            ? '❌ 차단 (영상의 손가락 움직임을 따라 하지 않았어요)'
-            : `❌ 차단 (${result.scores.captcha.toFixed(3)} < ${result.threshold})`;
+        v.textContent = '❌ 확인하지 못했어요. 영상이 움직이는 동안 손가락을 같은 빠르기로 함께 움직여 주세요.';
     }
     showScr('screenResult');
 }
@@ -655,7 +637,74 @@ function stopCamera() {
     cv.srcObject = null;
 }
 
+// ===== real-camera check (server/camera_check.cjs decides) =====
+// Two small patches at the camera's own resolution, one read per new camera frame:
+// how often a frame is bit-identical to the one before, and the palm's colour while
+// the page changes colour. Only these numbers leave the browser, never a picture.
+const VIRTUAL_NAME = /\bobs\b|virtual|vcam|manycam|snap camera|xsplit|splitcam|webcamoid|youcam|v4l2|loopback|dummy|sparkocam|altercam|avatarify|deepfacelive|\bndi\b/i;
+const VIRTUAL_ERROR = '가상 카메라는 사용할 수 없어요. 실제 카메라를 연결한 뒤 다시 시도해 주세요.';
+const PATCH_W = 64, PATCH_H = 48;
+const patchCanvas = document.createElement('canvas');
+patchCanvas.width = PATCH_W; patchCanvas.height = PATCH_H * 2;
+const patchCtx = patchCanvas.getContext('2d', {willReadFrequently: true});
+let cameraReport = null, lastPatch = null, palmAt = null, lightStart = null;
+function newCameraReport() {
+    cameraReport = {label: camStream?.getVideoTracks()[0]?.label || '', pairs: 0, same: 0, light: []};
+    lastPatch = null; lightStart = null;
+}
+function sampleCamera(at) {
+    const w = cv.videoWidth, h = cv.videoHeight;
+    if (!cameraReport || w < PATCH_W || h < PATCH_H) return;
+    const put = (x, y, row) => patchCtx.drawImage(cv, Math.max(0, Math.min(w - PATCH_W, Math.round(x*w - PATCH_W/2))),
+        Math.max(0, Math.min(h - PATCH_H, Math.round(y*h - PATCH_H/2))), PATCH_W, PATCH_H, 0, row, PATCH_W, PATCH_H);
+    put(palmAt?.x ?? .5, palmAt?.y ?? .5, 0); put(.5, .5, PATCH_H);
+    const data = patchCtx.getImageData(0, 0, PATCH_W, PATCH_H * 2).data, words = new Uint32Array(data.buffer);
+    const where = `${Math.round((palmAt?.x ?? .5)*w)},${Math.round((palmAt?.y ?? .5)*h)}`;
+    if (lastPatch && lastPatch.where === where) { // same place in both frames, otherwise they differ anyway
+        cameraReport.pairs++;
+        if (words.every((v, i) => v === lastPatch.words[i])) cameraReport.same++;
+    }
+    lastPatch = {where, words};
+    if (lightStart !== null && at >= lightStart && cameraReport.light.length < 300) {
+        const sum = [0, 0, 0], n = PATCH_W * PATCH_H;
+        for (let i = 0; i < n*4; i += 4) { sum[0] += data[i]; sum[1] += data[i+1]; sum[2] += data[i+2]; }
+        cameraReport.light.push({t: Math.round(at - lightStart), rgb: sum.map(v => +(v/n).toFixed(2))});
+    }
+}
+function watchCamera(stream) {
+    if (!cv.requestVideoFrameCallback) return; // older browser: nothing to report
+    const next = now => {
+        if (stream !== camStream) return;
+        try { sampleCamera(now); } catch {}
+        cv.requestVideoFrameCallback(next);
+    };
+    cv.requestVideoFrameCallback(next);
+}
+async function showLight(light, signal) {
+    if (!light) return;
+    lightStart = performance.now();
+    for (const color of light.colors) {
+        if (signal.aborted) break;
+        document.body.style.background = `rgb(${color.join()})`;
+        await waitForGuide(light.stepMs, signal);
+    }
+    document.body.style.background = '';
+}
+// The default camera may be a virtual one although a real one is plugged in.
+async function openCamera() {
+    const video = {facingMode: 'user', width: {ideal: 640}, height: {ideal: 480}};
+    const stream = await navigator.mediaDevices.getUserMedia({video});
+    if (!VIRTUAL_NAME.test(stream.getVideoTracks()[0]?.label || '')) return stream;
+    stream.getTracks().forEach(track => track.stop());
+    const real = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === 'videoinput' && d.label && !VIRTUAL_NAME.test(d.label));
+    if (!real) throw Object.assign(new Error('Only virtual cameras'), {name: 'VirtualCameraError'});
+    return navigator.mediaDevices.getUserMedia({video: {...video, facingMode: undefined, deviceId: {exact: real.deviceId}}});
+}
+
 function resetAttempt() {
+    document.body.style.background = '';
+    cameraReport = null; lightStart = null; palmAt = null;
+    dropSegments();
     sessionId = null;
     sessionStart = null;
     sessionLog = [];
@@ -697,7 +746,7 @@ function reportFailure(reason, text, reconnect = false) {
         rvErrorCode: rv.error ? rv.error.code : null,
         rvErrorMessage: rv.error ? rv.error.message : null,
         rvNetworkState: rv.networkState, rvReadyState: rv.readyState,
-        rvCurrentTime: rv.currentTime, rvFile: rv.dataset.file,
+        rvCurrentTime: rv.currentTime, rvStage: rv.dataset.stage,
     }));
     cancelOperation();
     clearFeedbackAttention();
@@ -725,9 +774,7 @@ async function connectCamera() {
     cameraButton.disabled = true;
     byId('cameraStatus').textContent = '카메라 연결 중…';
     try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-            video: {facingMode: 'user', width: {ideal: 640}, height: {ideal: 480}}
-        });
+        const stream = await openCamera();
         if (signal.aborted) {
             stream.getTracks().forEach(track => track.stop());
             return;
@@ -746,6 +793,7 @@ async function connectCamera() {
         cv.srcObject = stream;
         await Promise.all([withMediaTimeout(cv.play(), signal), waitForMedia(cv, () => cv.readyState >= 2, signal)]);
         if (signal.aborted) return;
+        watchCamera(stream);
         showPreparation('동작을 준비하는 중…');
         await afterPaint();
         if (signal.aborted) return;
@@ -753,8 +801,9 @@ async function connectCamera() {
     } catch (error) {
         if (signal.aborted) return;
         const denied = error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError';
-        reportFailure(denied ? 'permission_denied' : 'camera_error',
-            denied ? '브라우저에서 카메라를 허용해 주세요.' : CAMERA_ERROR, true);
+        const virtual = error.name === 'VirtualCameraError';
+        reportFailure(virtual ? 'virtual_camera' : denied ? 'permission_denied' : 'camera_error',
+            virtual ? VIRTUAL_ERROR : denied ? '브라우저에서 카메라를 허용해 주세요.' : CAMERA_ERROR, true);
     }
 }
 
@@ -832,36 +881,39 @@ function startTracking(stream) {
     animId = requestAnimationFrame(loop);
 }
 
-const SEEK_LIMIT_MS = [5000, 8000, MEDIA_TIMEOUT_MS];
-async function seekKeyframe(kf, signal) {
-    const file = kf.videoFile;
+const SHOW_LIMIT_MS = [5000, 8000, MEDIA_TIMEOUT_MS];
+// Loads the stage's segment and shows its first frame. The previous picture stays up meanwhile.
+async function loadSegment(kf, signal) {
     rv.pause();
-    for (let attempt = 0; ; attempt++) {
-        const limit = SEEK_LIMIT_MS[attempt];
-        if (attempt || rv.dataset.file !== file || rv.error) {
-            if (attempt && clipUrls.has(file)) { // the stored copy did not play: fetch a fresh one
-                URL.revokeObjectURL(clipUrls.get(file));
-                clipUrls.delete(file);
-            }
-            const url = attempt === SEEK_LIMIT_MS.length - 1 ? '/video/' + encodeURIComponent(file) : await needClip(file);
-            signal.throwIfAborted();
-            rv.dataset.file = file;
-            rv.src = url;
-            rv.load();
-            // Some phones decode nothing until playback has started once.
-            if (attempt) await Promise.race([rv.play().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1500))]);
-            signal.throwIfAborted();
-            rv.pause();
-        }
-        try {
-            await waitForMedia(rv, () => rv.readyState >= 1, signal, limit);
-            if (Math.abs(rv.currentTime - kf.time) > .001) rv.currentTime = kf.time;
-            await waitForMedia(rv, () => rv.readyState >= 2 && !rv.seeking, signal, limit);
-            return;
-        } catch (error) {
-            if (signal.aborted || attempt === SEEK_LIMIT_MS.length - 1) throw error;
-        }
+    if (rv.readyState >= 2) {
+        refSnapshot.width = rv.videoWidth; refSnapshot.height = rv.videoHeight;
+        try { refSnapshotCtx.drawImage(rv, 0, 0, refSnapshot.width, refSnapshot.height); } catch {}
+        refSnapshot.style.transform = rv.style.transform;
+        trial.dataset.pending = '';
     }
+    try {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                if (attempt) { // it did not play: fetch a fresh copy
+                    sealed.delete(kf.idx); opened.delete(kf.idx);
+                }
+                const url = await openSegment(kf);
+                signal.throwIfAborted();
+                rv.dataset.stage = kf.idx;
+                rv.src = url;
+                rv.load();
+                // Some phones decode nothing until playback has started once.
+                if (attempt) await Promise.race([rv.play().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1500))]);
+                signal.throwIfAborted();
+                rv.pause();
+                if (rv.currentTime > .001) rv.currentTime = 0;
+                await waitForMedia(rv, () => rv.readyState >= 2 && !rv.seeking, signal, SHOW_LIMIT_MS[attempt]);
+                return;
+            } catch (error) {
+                if (signal.aborted || attempt === SHOW_LIMIT_MS.length - 1) throw error;
+            }
+        }
+    } finally { delete trial.dataset.pending; }
 }
 
 async function prepareChallenge(hint = PALM_HINT) {
@@ -942,14 +994,18 @@ async function startChallenge(side) {
     byId('trialStatus').textContent = '';
     prepareHint.textContent = '손바닥을 확인했어요.';
     selectedHand = side;
+    newCameraReport();
     try {
-        const { body } = await api('/api/challenge', { hand: selectedHand, transitionMode: TRANSITION_MODE, source: 'human' });
+        const { status, body } = await api('/api/challenge', { hand: selectedHand, source: 'human', camera: cameraReport.label });
         if (signal.aborted) return;
+        if (body.error === 'virtual_camera') { reportFailure('virtual_camera', VIRTUAL_ERROR, true); return; }
+        if (status === 429) { reportFailure('too_many_attempts', '시도가 너무 많았어요. 10분쯤 뒤에 다시 시도해 주세요.'); return; }
         sessionId = body.sessionId; totalKeyframes = body.totalKeyframes;
         revealed = new Array(totalKeyframes).fill(null);
         revealed[0] = body.current;
         kfIdx = 0;
-        needClip(body.current.videoFile); // download while the instructions are being read
+        showLight(body.light, signal);
+        openSegment(body.current).catch(() => {}); // download while the instructions are being read
 
         await waitForGuide(PALM_EXAMPLE_MS, signal);
         if (signal.aborted) return;
@@ -962,9 +1018,10 @@ async function startChallenge(side) {
         const late = setTimeout(() => {
             if (!signal.aborted) prepareHint.textContent = '영상을 불러오고 있어요. 잠시만 기다려 주세요.';
         }, 700);
-        try { await seekKeyframe(revealed[0], signal); } finally { clearTimeout(late); }
+        try { await loadSegment(revealed[0], signal); } finally { clearTimeout(late); }
         if (signal.aborted) return;
         showTarget(0);
+        fetchSegment(1).catch(() => {});
         setMotionStatus('waiting');
         requestAnimationFrame(() => {
             if (signal.aborted) return;
@@ -1004,36 +1061,20 @@ function beginRecording() {
 // next: the already-revealed descriptor for stage kfIdx+1 (server only sends
 // it once the CURRENT stage -- kfIdx -- is confirmed matched; serial reveal,
 // see docs/security_remediation_2026-12-17.md §2.2).
+const fetchNext = () => { if (kfIdx + 1 < totalKeyframes) fetchSegment(kfIdx + 1).catch(() => {}); };
 async function beginNextTransition(next) {
     const {signal} = operation;
     phase = 'transition';
-    const fromIdx = kfIdx;
     kfIdx++;
     if (next) revealed[kfIdx] = next;
-    const from = revealed[fromIdx], to = revealed[kfIdx];
+    const to = revealed[kfIdx];
     try {
-        // publicDescriptor() (server/index.cjs) never sends a clipId field
-        // (only videoFile/mirror/time/...) -- comparing .clipId here always
-        // compared undefined===undefined, so this branch NEVER ran, even
-        // across an actual clip switch. videoFile uniquely identifies the
-        // clip just as well and needs no server/API change.
-        if (from.videoFile !== to.videoFile) {
+        if (to.kind === 'still') { // the next clip starts: only its first pose is shown
             setMotionStatus('loading');
-            // Freeze the last visible frame onto a canvas before seekKeyframe()
-            // calls rv.load() on the new clip -- native <video> behavior clears
-            // the displayed frame to black for the duration of that reload, and
-            // this branch never used to run (see the clipId/videoFile bug note
-            // above), so this flash was never actually visible before the fix.
-            try {
-                refSnapshot.width = rv.videoWidth || refSnapshot.width || 320;
-                refSnapshot.height = rv.videoHeight || refSnapshot.height || 240;
-                refSnapshotCtx.drawImage(rv, 0, 0, refSnapshot.width, refSnapshot.height);
-            } catch {}
-            trial.dataset.pending = '';
-            await seekKeyframe(to, signal);
+            await loadSegment(to, signal);
             if (signal.aborted) return;
             showTarget(kfIdx);
-            delete trial.dataset.pending;
+            fetchNext();
             await afterPaint();
             if (signal.aborted) return;
             setMotionStatus('waiting');
@@ -1043,22 +1084,23 @@ async function beginNextTransition(next) {
 
         showTarget(kfIdx);
         setMotionStatus('playing');
-        await seekKeyframe(from, signal);
+        await loadSegment(to, signal);
         if (signal.aborted) return;
+        fetchNext();
         await withMediaTimeout(rv.play(), signal);
         if (signal.aborted) return;
         await waitForPlaybackFrame(signal);
         if (signal.aborted) return;
         videoPlaying = true;
         beginRecording();
-        const deadline = recStart + (to.time - from.time) * 1000 + 6000;
+        const deadline = recStart + to.seconds * 1000 + 6000;
         const check = () => {
             if (signal.aborted) return;
-            if (rv.currentTime >= to.time - .05) {
+            if (rv.ended || rv.currentTime >= to.seconds - .02) {
                 rv.pause();
                 videoPlaying = false;
                 setMotionStatus('waiting');
-            } else if (rv.error || rv.ended || performance.now() > deadline) {
+            } else if (rv.error || performance.now() > deadline) {
                 reportFailure('video_play_failed', VIDEO_PLAY_ERROR);
             } else requestAnimationFrame(check);
         };
@@ -1089,14 +1131,21 @@ function onTransitionMatched(reachedIdx, next, done) {
 const MATCH_REPLY_MS = 1500, MATCH_REPLY_MAX_MS = 6000;
 let matchReplyMs = MATCH_REPLY_MS;
 
+let matchHolding = false; // the pose matched once: the next poll hands in the recording
 async function pollMatch(userLm) {
     const now = performance.now();
     if (pollInFlight || now - lastPollAt < MATCH_POLL_INTERVAL_MS) return;
     lastPollAt = now; pollInFlight = true;
     try {
-        const { status, body } = await api('/api/match', { sessionId, kfIdx, lm: userLm }, AbortSignal.timeout(matchReplyMs));
+        const { status, body } = await api('/api/match', { sessionId, kfIdx, lm: userLm,
+            ...(matchHolding && phase === 'recording' ? { frames: curSegFrames } : {}) }, AbortSignal.timeout(matchReplyMs));
         matchReplyMs = Math.max(MATCH_REPLY_MS, Math.min(MATCH_REPLY_MAX_MS, 2 * (performance.now() - now)));
+        if (status === 429 && body.reason === 'attempt_cap' || status === 404) {
+            reportFailure('attempt_over', '시간이 지났어요. 처음부터 다시 해 주세요.');
+            return;
+        }
         if (status === 429) return;
+        matchHolding = Boolean(body.holding);
         if (!body.matched) { setMotionStatus('waiting'); return; }
         setMotionStatus('matched');
         if (body.advanced) {
@@ -1128,13 +1177,15 @@ function onRes(result, capturedAt) {
         restartForHand();
         return;
     }
+    const palm = selection.hand?.points;
+    if (palm && phase === 'starting' && !palmAt) palmAt = {x: (palm[0].x + palm[9].x)/2, y: (palm[0].y + palm[9].y)/2};
     if (phase === 'preparing') {
         observePalm(selection, result.multiHandedness?.[selection.hand?.index], capturedAt);
         return;
     }
     if (sessionId === null || !['matching', 'recording'].includes(phase)) return;
     const lm = selection.ready ? selection.hand.points : null;
-    const userLm = lm?.map(point => [displayMirrored ? 1 - point.x : point.x, point.y, point.z]) || null;
+    const userLm = lm?.map(point => [displayMirrored ? 1 - point.x : point.x, point.y, point.z].map(v => +v.toFixed(5))) || null;
     sessionLog.push({t: capturedAt - sessionStart, phase, detected: Boolean(userLm), lm: userLm});
     if (lm) sampleVitals(lm, capturedAt);
     if (phase === 'recording') {

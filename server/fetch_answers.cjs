@@ -17,6 +17,9 @@ const token = process.env.ANSWERS_REPO_TOKEN;
 const repo = process.env.ANSWERS_REPO || 'mukgore/handcaptcha-answers';
 const dest = path.join(__dirname, 'private_answers');
 
+// Cut the pool videos into the per-stage segments the server hands out (server/media.cjs).
+function cutSegments() { execSync(`node "${path.join(__dirname, 'index.cjs')}" --build`, { stdio: 'inherit' }); }
+
 if (!token) {
     console.log('[fetch_answers] ANSWERS_REPO_TOKEN not set -- skipping (expected for local dev; ' +
         'server/clips.cjs will fail to load clips if server/private_answers/ is also empty).');
@@ -24,6 +27,7 @@ if (!token) {
 }
 if (fs.existsSync(dest) && fs.readdirSync(dest).some(f => f.endsWith('_landmarks.json'))) {
     console.log('[fetch_answers] server/private_answers/ already has landmark files -- skipping clone.');
+    cutSegments();
     process.exit(0);
 }
 
@@ -37,3 +41,4 @@ for (const f of fs.readdirSync(tmp)) {
 }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('[fetch_answers] copied ' + fs.readdirSync(dest).length + ' file(s) into ' + dest);
+cutSegments();

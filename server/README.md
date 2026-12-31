@@ -39,13 +39,11 @@ Graphs-style pose-matched splice, `server/transitions.cjs`) build 2026-12-19,
 since it never scores worse than the arbitrary-cut splice at the single
 cross-clip junction and sometimes meaningfully better, at no cost to any
 security property. `/smooth/` is the same build at an explicit path (kept so
-old links don't break). `/crossfade/` is still mounted but **not a second
-public link** -- it exists only so `attack-harness/` can still run an
-ablation comparison against the old splice behavior. Also serves the pool's
-`.mp4` files at `/video/<file>`, a pool-filename-only prefetch hint at
-`/api/pool-videos` (client warms the HTTP cache for the whole pool on page
-load -- see its doc comment in `index.cjs` for why that's safe), the shared
-onboarding image at `/assets/intro-illustration.png`, and the API below.
+old links don't break). Whole clips are never served (`/video/`,
+`/api/pool-videos`, `/lab` and `/crossfade` were removed on 2026-12-31; run them
+from commit 7b9ed74). The build cuts the clips into per-stage segments
+(`media.cjs`, needs ffmpeg; `ffmpeg-static` is installed if it is missing).
+What was changed and measured: `../docs/static_photo_defense/README.md` (Korean).
 
 The client UI/UX is ported from `experiments/first-use/` (the
 richest/most-current build at the time — prod isn't; see its own
@@ -82,39 +80,20 @@ of those two locations to have the files — see `attack-harness/common.py`'s
 
 ## API
 
-- `POST /api/challenge {hand, transitionMode?, source?}` → `{sessionId, totalKeyframes, current}` —
-  picks 2 of the pool's clips server-side and reveals only stage 0's public
-  descriptor (video file / mirror / time), never a coordinate.
-  `transitionMode`: `'crossfade'` or `'smooth'` (server-side fallback when
-  omitted is `'crossfade'`, for backward compatibility with callers that
-  predate the smooth build -- the production client always sends `'smooth'`
-  explicitly now). Only affects where the single cross-clip splice lands
-  (`buildKeyframes()`/`transitions.cjs`). `source`: free-text label (e.g. `"human"`,
-  `"attack_mediapipe"`) for `COLLECT_ONLY` logging only — never trusted for
-  any security decision.
-- `POST /api/match {sessionId, kfIdx, lm}` → `{matched, advanced?, next?, done?}` —
-  boolean-only oracle, rate-limited to one accepted query per
-  `MIN_MATCH_POLL_INTERVAL_MS` (120ms) and capped at
-  `MAX_MATCH_ATTEMPTS_PER_KEYFRAME` (150) per stage (`sessions.cjs`). The
-  *next* stage's descriptor is only revealed once the current one is
-  confirmed matched (serial reveal, see docs for the multi-step-CAPTCHA
-  prior art this follows).
-- `POST /api/submit {sessionId, segments, vitalSamples?}` → score breakdown +
-  `token` if passed. Refuses to score anything unless the server's own stage
-  tracker shows every stage was actually matched first (`stages_not_cleared`),
-  and rejects any segment whose trajectory fingerprint matches a previously
-  accepted one for that exact clip/frame-range (`replay_detected`) --
-  **unless `COLLECT_ONLY=1`** (see below), where a repeat is logged (not
-  rejected) and the whole pass/fail path is skipped entirely.
-  `vitalSamples` (optional): `[{t, meanR, meanG, meanB, texture}]`, one per
-  tracked camera frame, sampled client-side from a small skin patch near the
-  wrist landmark across the whole session -- exploring whether the feed is a
-  genuine live camera vs. an injected/virtual-camera synthetic one (frame-
-  timing jitter, patch noise texture, rPPG pulse signature; see
-  `server/vitals.cjs`'s doc comment and `docs/security_remediation_2026-12-17.md`).
-  Surfaced at `result.advisory.vitals`; **never gates pass/fail** -- same
-  advisory-only posture as `segmentRamps`, logged to build an attacker-vs-
-  human corpus before any of it is considered for promotion to a real check.
+- `POST /api/challenge {hand, source?, camera?}` → `{sessionId, totalKeyframes, light, current}`.
+  `current` = `{idx, mirror, kind, seconds, key}`: no clip name, frame number or coordinate.
+  `camera` is the device name (403 `virtual_camera`), `light` the colours to show.
+  429 above `CHALLENGES_PER_WINDOW` per address in 10 minutes.
+- `GET /api/media/<sessionId>/<idx>` → the stage's video, AES-256-GCM: iv(12), ciphertext, tag(16);
+  plaintext = length(4), mp4, padding. Only the current stage and the next one, six reads each;
+  the next one's key comes with the reply that clears the current stage.
+- `POST /api/match {sessionId, kfIdx, lm, frames?}` → `{matched, advanced?, next?, done?}`.
+  Two matches in a row clear a stage; from stage 1 on the second must carry `frames`
+  (`[{t, lm}]`, the recording of that stage, in real time). 60 s per stage.
+- `POST /api/submit {sessionId, vitalSamples?, camera?}` → `{passed, reason?, token?}`. Uses the
+  recordings already handed in. Passing needs the score, `motion_gate.cjs`, `hand_check.cjs`,
+  `camera_check.cjs` and no replay. Details go to the log (`[verdict]`) or, with
+  `EXPOSE_SCORES=1`, into the reply. `COLLECT_ONLY=1` stores the attempt instead of judging it.
 - `POST /api/consume {token}` → one-time use; stands in for whatever a real
   deployment gates behind the CAPTCHA.
 
@@ -128,18 +107,22 @@ of those two locations to have the files — see `attack-harness/common.py`'s
   `server/private_answers/`. See "Ground truth location" above.
 - `COLLECT_ONLY=1` — 2차 확장 계획 §C. `/api/submit` never computes pass/fail
   or issues a token; it just writes the full raw record (segments, computed
-  metrics, per-stage timing, `source`, `transitionMode`, replay flag) to
+  metrics, per-stage timing, `source`, replay flag) to
   `server/data/collected/<sessionId>.json` (gitignored) and responds with
   `{logged, scores, detection, anyReplay}`. For building a labeled human +
   multi-attack-type corpus ahead of a later ML-based metric-selection pass
   -- not a security mode, and the two are mutually exclusive in intent (a
   real deployment runs with `COLLECT_ONLY` unset).
+- `EXPOSE_SCORES=1` — tests only: replies include scores and clip names. Never in production.
+- `CHALLENGES_PER_WINDOW` — sessions one address may start in 10 minutes (default 40).
+- `CAMERA_LIGHT=enforce` — require the hand to reflect the page's colours. Off: the threshold has not been
+  checked on real webcams.
 - `PORT` — alternative to the CLI arg.
 
 ## Out of scope (do not deploy as-is)
 
 - No TLS termination — put this behind a reverse proxy.
-- No per-IP rate limiting / DDoS protection.
+- No DDoS protection beyond the per-address session limit.
 - In-memory, single-process session/token/fingerprint store
   (`sessions.cjs`) — a restart loses all state, and it does not
   horizontally scale. Swap in Redis/a real DB before running more than one

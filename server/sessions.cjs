@@ -21,6 +21,21 @@ const MAX_MATCH_ATTEMPTS_PER_KEYFRAME = 150;
 // own MATCH_HOLD_MS (200ms) debounce, so it never slows down a real human.
 const MIN_MATCH_POLL_INTERVAL_MS = 120;
 
+const MAX_STAGE_MS = 60 * 1000; // slowest recorded participant needed 14 s for one stage
+
+// Challenges per address: every challenge shows a little of the pool and is one more
+// try at the pose oracle. Generous for a demo table where people share one address.
+const CHALLENGE_WINDOW_MS = 10 * 60 * 1000;
+const CHALLENGES_PER_WINDOW = Number(process.env.CHALLENGES_PER_WINDOW || 40);
+const challenges = new Map(); // address -> [time,...]
+function allowChallenge(address) {
+    const now = Date.now(), recent = (challenges.get(address) || []).filter(t => now - t < CHALLENGE_WINDOW_MS);
+    const ok = recent.length < CHALLENGES_PER_WINDOW;
+    if (ok) recent.push(now);
+    challenges.set(address, recent);
+    return ok;
+}
+
 const sessions = new Map(); // sessionId -> session record
 const tokens = new Map();   // token -> {sessionId, expiresAt, consumed}
 // Rolling per-(clipId,fromKf,toKf) fingerprint cache for replay detection
@@ -35,6 +50,7 @@ const fingerprints = new Map(); // "clipId:fromKf:toKf" -> [fingerprint,...]
 function sweep() {
     const now = Date.now();
     for (const [id, s] of sessions) if (s.expiresAt < now) sessions.delete(id);
+    for (const [a, times] of challenges) if (now - times.at(-1) > CHALLENGE_WINDOW_MS || !times.length) challenges.delete(a);
     for (const [t, rec] of tokens) if (rec.expiresAt < now) tokens.delete(t);
 }
 setInterval(sweep, 60 * 1000).unref();
@@ -122,6 +138,6 @@ function consumeToken(token) {
 
 module.exports = {
     createSession, getSession, noteMatchAttempt, issueToken, consumeToken,
-    isReplay, rememberFingerprint,
+    isReplay, rememberFingerprint, allowChallenge, MAX_STAGE_MS,
     MAX_MATCH_ATTEMPTS_PER_KEYFRAME, MIN_MATCH_POLL_INTERVAL_MS,
 };

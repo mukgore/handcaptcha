@@ -12,16 +12,17 @@ async function post(p, b) {
 async function session(S) {
     const n = S.frames.length, off = Math.floor(Math.random()*n), T0 = Date.now();
     const at = ms => { let i = (off + Math.floor((ms-T0)/1000*S.fps)) % (2*n); if (i >= n) i = 2*n-1-i; return S.frames[i]; };
-    const c = (await post('/api/challenge', { hand: Math.random() < .5 ? 'left' : 'right', transitionMode: 'smooth', source: 'attack_photo_' + S.kind })).body;
-    const out = { kind: S.kind, photo: S.photo, seed: S.seed, clips: [c.current.videoFile] };
-    let cur = c.current, k = 0; const segments = [];
+    const c = (await post('/api/challenge', { hand: Math.random() < .5 ? 'left' : 'right', source: 'attack_photo_' + S.kind })).body;
+    if (!c.current) return { kind: S.kind, error: c.error };
+    const out = { kind: S.kind, photo: S.photo, seed: S.seed, stage: 0 };
+    let cur = c.current, k = 0;
     async function hold(frames, rec) { // one poll every 200 ms, 30 s per pose
         for (let i = 0; i < 150; i++) {
             const t = Date.now();
-            if (frames) for (let z = 5; z >= 0; z--) if (t-z*33 > rec) frames.push({ t: t-z*33-rec, lm: at(t-z*33) });
-            const lm = at(t);
+            if (frames) for (let z = 5; z >= 0; z--) { const u = t-z*33-rec; if (u > (frames.at(-1)?.t ?? -1)) frames.push({ t: u, lm: at(rec+u) }); }
+            const lm = frames ? frames.at(-1).lm : at(t);
             if (lm) {
-                const r = await post('/api/match', { sessionId: c.sessionId, kfIdx: k, lm });
+                const r = await post('/api/match', { sessionId: c.sessionId, kfIdx: k, lm, frames });
                 if (r.body.advanced) return r.body;
                 if (r.status === 404 || r.body.reason === 'attempt_cap') return null;
             }
@@ -31,19 +32,15 @@ async function session(S) {
     }
     let r = await hold();
     while (r && !r.done) {
-        const prev = cur; cur = r.next; k++;
-        const rec = Date.now(), frames = [];
-        if (cur.videoFile === prev.videoFile) {
-            const d = (cur.time-prev.time)*1000;
-            await sleep(d);
-            for (let t = 33; t < d; t += 33) frames.push({ t, lm: at(rec+t) });
-        } else out.clips.push(cur.videoFile);
-        r = await hold(frames, rec + (frames.at(-1)?.t || 0));
-        segments.push({ fromKf: k-1, toKf: k, frames });
+        cur = r.next; k++;
+        const rec = Date.now(), frames = [], d = cur.seconds*1000;
+        await sleep(d);
+        for (let t = 33; t < d; t += 33) frames.push({ t, lm: at(rec+t) });
+        r = await hold(frames, rec);
     }
     if (!r) return { ...out, passed: false, reason: 'pose_not_matched', stage: k };
-    const s = (await post('/api/submit', { sessionId: c.sessionId, segments })).body;
-    return { ...out, passed: !!s.passed, token: !!s.token, reason: s.reason, score: s.scores?.captcha, motion: s.motion };
+    const s = (await post('/api/submit', { sessionId: c.sessionId, camera: { label: 'Integrated Camera', pairs: 400, same: 0 } })).body;
+    return { ...out, passed: !!s.passed, token: !!s.token, reason: s.reason, scoreOk: s.scoreOk, score: s.scores?.captcha, motion: s.motion };
 }
 (async () => {
     const jobs = [];
@@ -55,6 +52,6 @@ async function session(S) {
         while (jobs.length) { const j = jobs.pop(); let r; try { r = await session(j); } catch (e) { r = { kind: j.kind, error: String(e) }; } res.push(r); fs.appendFileSync(OUT, JSON.stringify(r)+'\n'); }
     }));
     const by = {};
-    for (const r of res) { const b = by[r.kind] ??= { n: 0, passed: 0, scoreOnly: 0, error: 0 }; b.n++; b.passed += r.passed ? 1 : 0; b.error += r.error ? 1 : 0; b.scoreOnly += r.passed || r.reason === 'motion_not_followed' ? 1 : 0; }
-    console.table(by); // scoreOnly: would have passed before the motion gate
+    for (const r of res) { const b = by[r.kind] ??= { n: 0, passed: 0, scoreOnly: 0, error: 0 }; b.n++; b.passed += r.passed ? 1 : 0; b.error += r.error ? 1 : 0; b.scoreOnly += r.passed || r.scoreOk ? 1 : 0; }
+    console.table(by); // scoreOnly: would have passed before the motion gate (needs EXPOSE_SCORES=1)
 })();
