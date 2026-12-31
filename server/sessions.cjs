@@ -28,11 +28,17 @@ const MAX_STAGE_MS = 60 * 1000; // slowest recorded participant needed 14 s for 
 const CHALLENGE_WINDOW_MS = 10 * 60 * 1000;
 const CHALLENGES_PER_WINDOW = Number(process.env.CHALLENGES_PER_WINDOW || 40);
 const challenges = new Map(); // address -> [time,...]
+// A neighbourhood (IPv4 /24, IPv6 /48) shares a limit three times as large, because
+// changing address inside one is free for many hosts.
+function network(address) {
+    const a = String(address).replace(/^::ffff:/, '');
+    return a.includes(':') ? a.split(':').slice(0, 3).join(':') + '::/48' : a.split('.').slice(0, 3).join('.') + '.0/24';
+}
 function allowChallenge(address) {
-    const now = Date.now(), recent = (challenges.get(address) || []).filter(t => now - t < CHALLENGE_WINDOW_MS);
-    const ok = recent.length < CHALLENGES_PER_WINDOW;
-    if (ok) recent.push(now);
-    challenges.set(address, recent);
+    const now = Date.now(), counts = [[address, CHALLENGES_PER_WINDOW], [network(address), CHALLENGES_PER_WINDOW*3]]
+        .map(([key, limit]) => ({ key, limit, times: (challenges.get(key) || []).filter(t => now - t < CHALLENGE_WINDOW_MS) }));
+    const ok = counts.every(c => c.times.length < c.limit);
+    for (const { key, times } of counts) { if (ok) times.push(now); challenges.set(key, times); }
     return ok;
 }
 

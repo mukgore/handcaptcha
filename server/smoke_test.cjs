@@ -103,6 +103,11 @@ function checkLight() {
         let limited = 0;
         for (let i = 0; i < 20; i++) limited += (await api('/api/challenge', {})).status === 429;
         assert.strictEqual(limited, 20 - (25 - 15), 'challenge limit');
+        const from = async ip => (await fetch(BASE + '/api/challenge', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `1.1.1.1, ${ip}` }, body: '{}' })).status;
+        let served = 0;
+        for (let i = 0; i < 100; i++) served += (await from('10.0.0.' + i)) === 200;
+        assert.strictEqual(served, 75, 'network limit');
+        assert.strictEqual(await from('10.0.1.1'), 200, 'other networks are unaffected');
         console.log('SMOKE TEST PASSED');
     } catch (e) { console.error(e); process.exitCode = 1; }
     finally { proc.kill(); }

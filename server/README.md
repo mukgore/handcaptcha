@@ -114,7 +114,8 @@ of those two locations to have the files — see `attack-harness/common.py`'s
   -- not a security mode, and the two are mutually exclusive in intent (a
   real deployment runs with `COLLECT_ONLY` unset).
 - `EXPOSE_SCORES=1` — tests only: replies include scores and clip names. Never in production.
-- `CHALLENGES_PER_WINDOW` — sessions one address may start in 10 minutes (default 40).
+- `CHALLENGES_PER_WINDOW` — sessions one address may start in 10 minutes (default 40);
+  its /24 (IPv6: /48) gets three times that.
 - `CAMERA_LIGHT=enforce` — require the hand to reflect the page's colours. Off: the threshold has not been
   checked on real webcams.
 - `PORT` — alternative to the CLI arg.
