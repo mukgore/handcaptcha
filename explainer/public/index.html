@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>핸드캡차 공격과 방어 — 아주 쉬운 설명</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<style>
+  :root{
+    --ink:#1b2330; --muted:#5a6676; --line:#e3e8ef; --bg:#f6f8fb; --card:#ffffff;
+    --blue:#2563c9; --blue-soft:#eaf1fc; --green:#188a5a; --green-soft:#e7f6ee;
+    --red:#d1495b; --red-soft:#fdecef; --amber:#b7791f; --amber-soft:#fbf3e2;
+  }
+  @font-face{font-family:'Noto Sans KR';font-style:normal;font-weight:400;font-display:swap;
+    src:local('Noto Sans KR'),local('NanumGothic');}
+  *{box-sizing:border-box;}
+  html{-webkit-text-size-adjust:100%;}
+  body{margin:0;background:var(--bg);color:var(--ink);line-height:1.75;
+    font-family:'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic','NanumGothic',system-ui,sans-serif;
+    font-size:17px;letter-spacing:-0.01em;}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px 80px;}
+  header.hero{background:linear-gradient(160deg,#20315a,#2f4f8f);color:#fff;padding:52px 0 44px;}
+  header.hero .wrap{padding-bottom:0;}
+  .kicker{font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:#aec4ec;margin:0 0 12px;}
+  h1{font-size:33px;line-height:1.3;margin:0 0 14px;font-weight:800;letter-spacing:-0.02em;}
+  .lede{font-size:17.5px;color:#dce6f7;margin:0;max-width:620px;}
+  .meta{margin-top:22px;font-size:13.5px;color:#9fb5e0;}
+  h2{font-size:23px;font-weight:800;margin:46px 0 4px;letter-spacing:-0.02em;scroll-margin-top:20px;}
+  h2 .n{display:inline-block;min-width:1.9em;color:var(--blue);}
+  .sub{color:var(--muted);font-size:14.5px;margin:0 0 18px;}
+  p{margin:14px 0;}
+  ul{margin:14px 0;padding-left:22px;}
+  li{margin:7px 0;}
+  strong{font-weight:700;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 22px;
+    margin:14px 0;box-shadow:0 1px 2px rgba(20,30,50,.04);}
+  .key{border-left:5px solid var(--blue);background:var(--blue-soft);border-radius:10px;
+    padding:13px 18px;margin:18px 0;font-weight:600;}
+  .key b{color:var(--blue);}
+  figure{margin:24px 0;text-align:center;}
+  figure img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:12px;background:#fff;}
+  figcaption{font-size:13px;color:var(--muted);margin-top:9px;line-height:1.6;}
+  .qa{margin:16px 0;border:1px solid var(--line);border-radius:12px;overflow:hidden;}
+  .qa .row{display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid var(--line);font-size:16px;}
+  .qa .row:last-child{border-bottom:0;}
+  .qa .q{flex:1;}
+  .badge{flex:none;font-weight:800;font-size:15px;padding:3px 12px;border-radius:999px;}
+  .badge.x{background:var(--red-soft);color:var(--red);}
+  .badge.o{background:var(--green-soft);color:var(--green);}
+  .scoreboard{display:grid;grid-template-columns:1fr;gap:10px;margin:18px 0;}
+  .score{display:flex;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);
+    border-radius:12px;padding:13px 16px;}
+  .score .label{flex:1;font-size:15.5px;}
+  .score .pct{flex:none;font-weight:800;font-size:19px;padding:4px 12px;border-radius:9px;min-width:92px;text-align:center;}
+  .pct.bad{background:var(--red-soft);color:var(--red);}
+  .pct.mid{background:var(--amber-soft);color:var(--amber);}
+  .pct.good{background:var(--green-soft);color:var(--green);}
+  .score .note{flex:none;font-size:12.5px;color:var(--muted);}
+  .divider{height:1px;background:var(--line);margin:8px 0;}
+  .tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:7px;margin-right:6px;}
+  .tag.atk{background:var(--red-soft);color:var(--red);}
+  .tag.def{background:var(--green-soft);color:var(--green);}
+  footer{border-top:1px solid var(--line);margin-top:56px;padding-top:20px;color:var(--muted);font-size:13px;}
+  @media(max-width:520px){ h1{font-size:26px;} body{font-size:16px;} h2{font-size:20px;} }
+  @media print{
+    body{background:#fff;font-size:11.5pt;line-height:1.6;}
+    header.hero{background:#20315a !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:34px 0;}
+    .wrap{max-width:none;padding:0 14mm 14mm;}
+    .card,.key,.score,.qa,.pct,.badge,.tag{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    h2{margin-top:26px;page-break-after:avoid;}
+    figure,.scoreboard,.qa,.key{page-break-inside:avoid;}
+    figure img{max-height:118mm;width:auto;}
+    footer{page-break-inside:avoid;}
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">HandCaptcha · 공격과 방어</p>
+    <h1>손동작 캡차를 로봇이 어떻게 뚫고,<br>어떻게 다시 막았나</h1>
+    <p class="lede">전문 지식이 없어도 읽을 수 있도록, 중학생도 이해할 수 있는 말로 전 과정을 풀어 썼습니다.</p>
+    <p class="meta">읽는 데 약 7분 · 숫자는 모두 1점 만점 기준</p>
+  </div>
+</header>
+<div class="wrap">
+
+  <h2><span class="n">0.</span>한 줄 요약</h2>
+  <div class="key">“손동작을 따라 하게 해서 사람인지 확인하는 보안 장치”를, <b>로봇</b>(사람 대신 자동으로 움직이는 프로그램)이 어떻게 뚫었고 어떻게 다시 막았는지에 대한 이야기입니다.</div>
+
+  <h2><span class="n">1.</span>핸드캡차가 뭐야?</h2>
+  <p>캡차(CAPTCHA)는 “너 사람 맞아?”를 확인하는 장치예요. 보통은 찌그러진 글자를 읽게 하거나, 신호등 사진을 고르게 하죠.</p>
+  <p>핸드캡차는 방식이 다릅니다. <strong>화면에 손동작 영상이 나오고, 내 카메라 앞에서 그 동작을 똑같이 따라 하면 통과</strong>예요. 예를 들어 “주먹을 쥐었다 폈다” 같은 동작이요.</p>
+  <p>그런데 특별한 장치가 하나 있어요. 영상 속 손 위에 <strong>검은 동그라미</strong>가 씌워져서 손가락 일부를 <strong>일부러 가립니다.</strong> 왜 가릴까요?</p>
+  <ul>
+    <li>사람은 가려진 부분도 머릿속으로 잘 그립니다. 예를 들어 굴러가던 공이 책상 뒤로 잠깐 사라져도, 우리는 공이 반대쪽으로 다시 나올 걸 알잖아요? 손가락도 마찬가지예요. 잠깐 가려져도 “지금쯤 이렇게 폈겠지” 하고 자연스럽게 상상합니다.</li>
+    <li>반대로 컴퓨터(AI)는 안 보이는 부분을 알아맞히기 어렵습니다.</li>
+  </ul>
+  <div class="key"><b>핵심 한 줄:</b> 가려서 안 보이게 하면 사람은 잘 따라 하고 로봇은 못 따라 할 것이다 — 이게 이 장치의 핵심 아이디어입니다.</div>
+  <figure>
+    <img src="figures/site_01_landing.png" alt="핸드캡차 화면">
+    <figcaption>실제 핸드캡차 화면. 영상 속 손의 일부가 검은 동그라미로 가려져 있습니다.</figcaption>
+  </figure>
+
+  <h2><span class="n">2.</span>점수는 어떻게 매겨? <span style="font-size:15px;color:var(--muted);font-weight:600;">— 숫자 미리 알아두기</span></h2>
+  <p>따라 한 손동작이 영상과 얼마나 비슷한지를 <strong>서버</strong>(인터넷 너머에 있는, 채점을 맡은 컴퓨터)가 점수로 계산합니다.</p>
+  <p>점수는 <strong>0점(전혀 안 비슷함)부터 1점(완전히 똑같음)까지</strong>예요. 이 중 <strong>0.25점만 넘으면 통과</strong>입니다. 생각보다 기준이 느슨하죠? 이 점수 범위를 기억해 두세요. 뒤에서 나오는 0.66, 0.78 같은 숫자는 전부 이 1점 만점 기준입니다.</p>
+  <p>여기서 아주 중요한 점이 하나 있어요. 서버는 <strong>그 손동작이 진짜 카메라로 찍은 건지, 아니면 로봇이 지어낸 가짜 숫자인지 구별하지 못합니다.</strong> 서버가 받는 건 <strong>손 마디마디에 찍은 점들의 위치</strong>(각 점이 화면에서 가로로 몇, 세로로 몇에 있는지를 나타낸 숫자)뿐이거든요. 그 숫자가 진짜 손에서 나왔는지는 알 수 없어요. 이게 나중에 큰 약점이 됩니다.</p>
+  <figure>
+    <img src="figures/fig_hand_model.png" alt="손 관절 점 모델">
+    <figcaption>서버가 받는 것은 손 마디마디에 찍은 점들의 위치뿐입니다. 손 사진이 아니라 ‘점들의 좌표’예요.</figcaption>
+  </figure>
+
+  <h2><span class="n">3.</span>공격 1 — 영상을 미리 외우기 <span style="font-size:15px;color:var(--muted);font-weight:600;">(가장 쉬운 반칙)</span></h2>
+  <p>핸드캡차의 손동작 영상은 딱 <strong>8개</strong>뿐이었고, 그마저도 인터넷에서 <strong>누구나 다운로드</strong>할 수 있었어요.</p>
+  <p>그래서 로봇이 이 8개 영상을 미리 다 보고, 손이 어떻게 움직이는지 <strong>답을 통째로 외워</strong> 두었다가, 그대로 가짜 점 좌표를 만들어 제출했습니다.</p>
+  <div class="scoreboard">
+    <div class="score"><span class="tag atk">공격</span><span class="label">영상을 미리 외운 뒤 제출</span><span class="pct bad">100%</span></div>
+  </div>
+  <p>가려도 소용없었어요. 이미 답을 아니까요.</p>
+  <div class="key"><b>핵심 한 줄:</b> 답(영상)이 공개돼 있으면, 가리는 것은 아무 의미가 없습니다.</div>
+
+  <h2><span class="n">4.</span>“영상을 못 본다면?” — 블라인드 조건</h2>
+  <p>“영상을 미리 본 건 반칙이잖아. 그럼 영상을 못 보게 하면 못 뚫겠지?”</p>
+  <p>그래서 규칙을 더 엄격하게 바꿨습니다. 공격하는 로봇은 이제:</p>
+  <ul>
+    <li>8개 영상을 미리 받거나 공부하면 안 되고,</li>
+    <li>정답 좌표도 가질 수 없고,</li>
+    <li>“지금 나온 게 몇 번 영상”인지 알아내서 외운 답을 꺼내 쓰는 것도 안 되고,</li>
+    <li><strong>사람과 똑같이, 그 순간 화면에 뜬 (가려진) 영상만 실시간으로 보고</strong> 따라 해야 합니다.</li>
+  </ul>
+  <p>이 엄격한 규칙을 <strong>블라인드(눈을 가렸다는 뜻) 조건</strong>이라고 부를게요.</p>
+  <p>이 조건에서 로봇이 가려진 영상의 <strong>픽셀</strong>(화면을 이루는 아주 작은 색 점들)만 보고 손 모양을 짐작해 봤습니다.</p>
+  <div class="scoreboard">
+    <div class="score"><span class="tag atk">공격</span><span class="label">영상 픽셀만 보고 짐작 (블라인드)</span><span class="pct mid">약 10%</span></div>
+  </div>
+  <p>거의 다 실패했어요. 가려진 부분을 로봇은 그냥 “모르는 빈칸”으로 두니까, 손 모양을 자꾸 틀리게 짐작해서 떨어진 거예요.</p>
+  <div class="key"><b>핵심 한 줄:</b> 영상을 못 보게 하자, 로봇은 사람만큼 상상하지 못해 거의 못 뚫었습니다. 여기까지는 장치가 이긴 셈이에요.</div>
+  <figure>
+    <img src="figures/fig_blind_overlay.png" alt="블라인드 조건에서 로봇이 가린 부분을 짐작">
+    <figcaption>블라인드 조건: 로봇은 가려진 부분을 ‘빈칸’으로 두고 짐작할 수밖에 없어, 손 모양을 자주 틀립니다.</figcaption>
+  </figure>
+
+  <h2><span class="n">5.</span>공격 2 — 스무고개로 정답 알아내기 <span style="font-size:15px;color:var(--muted);font-weight:600;">(진짜 문제)</span></h2>
+  <p>그런데 로봇이 아주 영리한 방법을 찾아냈습니다. 바로 <strong>스무고개</strong>예요.</p>
+  <p>먼저 통과 과정을 봅시다. 손동작은 몇 개의 <strong>정지 자세</strong>(움직임 중간중간의 멈춘 손 모양)로 나뉘어 있고, 한 자세를 맞추면 다음 단계로 넘어갑니다. 그런데 서버는 자세를 받을 때마다 <strong>“맞았어 / 아니야”</strong>를 알려줬어요. (원래는 사람에게 “잘하고 있어요!”를 보여주려고, 화면에 그려진 손 모양 선의 색을 빨강에서 초록으로 바꿔 주는 기능이었어요.)</p>
+  <p>로봇은 바로 이 <strong>“맞았어 / 아니야” 한 마디</strong>를 이용했습니다. 스무고개처럼요.</p>
+  <div class="qa">
+    <div class="row"><span class="q">“손을 쫙 편 모양인가요?”</span><span class="badge x">아니야 ✕</span></div>
+    <div class="row"><span class="q">“반쯤 편 모양인가요?”</span><span class="badge x">아니야 ✕</span></div>
+    <div class="row"><span class="q">“주먹인가요?”</span><span class="badge o">맞았어! ○</span></div>
+  </div>
+  <p>이렇게 이것저것 추측해서 내봅니다. 그러면 서버가 맞다/아니다를 알려주고, 로봇은 그 답을 모아 숨어 있는 정답 손 모양을 하나씩 알아맞힙니다. 아무리 검은 동그라미로 가려도, 서버가 친절하게 “맞다/아니다”를 알려주니 결국 가려진 손 모양까지 다 알아내요.</p>
+  <ul>
+    <li>카메라도, 영상도, 정답도 필요 없어요. <strong>오직 서버의 “맞다/아니다” 한 마디만</strong> 있으면 됩니다.</li>
+    <li>이렇게 알아낸 자세들을 부드럽게 이어 붙여서 제출하면 끝.</li>
+  </ul>
+  <div class="scoreboard">
+    <div class="score"><span class="tag atk">공격</span><span class="label">스무고개로 정답 복원 (블라인드)</span><span class="pct bad">100%</span><span class="note">0.78점 &gt; 사람 0.66점</span></div>
+  </div>
+  <p>로봇의 평균 점수 <strong>0.78점</strong>은 기록된 <strong>사람 평균 0.66점보다도 높아요.</strong> 즉 로봇이 사람보다 더 잘 따라 한 셈입니다. 서버는 “한 자세당 추측을 몇 번까지만 할 수 있어” 하고 횟수를 막아 두긴 했지만, 로봇은 한 자세를 <strong>겨우 5~6번 만에</strong> 알아내서 그 한도에 걸리지도 않았습니다.</p>
+  <div class="key"><b>핵심 한 줄:</b> 서버가 무심코 흘린 “맞다/아니다” 한 마디가, 애써 가린 보람을 전부 무너뜨렸습니다. “가리면 안전하다”는 생각은 틀렸어요.</div>
+  <figure>
+    <img src="figures/fig_oracle_overview.png" alt="스무고개 공격 개요도">
+    <figcaption>스무고개 공격 한눈에 보기: ①추측→O/X 반복으로 숨은 손 모양을 알아맞히고(이 한 글자가 새어 나가는 정보), ②알아낸 모양들을 이어 붙여 제출.</figcaption>
+  </figure>
+
+  <h2><span class="n">6.</span>방어 — “맞다/아니다”를 알려주지 않기</h2>
+  <p>문제의 원인은 분명했어요. 서버가 <strong>추측할 때마다 맞다/아니다를 알려준 것</strong>이죠. 그래서 이렇게 고쳤습니다.</p>
+  <div class="card">
+    <p><span class="tag def">방어 ①</span> <strong>맞다/아니다를 알려주지 않기.</strong> 이제 서버는 자세를 맞췄는지 중간에 알려주지 않아요. 정해진 시간이 지나면 그냥 다음 단계로 넘어가고, 맞았는지 틀렸는지는 <strong>맨 마지막에 전체를 모아 딱 한 번만</strong> 판단합니다. → 중간에 O/X를 못 받으니 스무고개가 불가능해져요.</p>
+    <div class="divider"></div>
+    <p><span class="tag def">방어 ②</span> <strong>진짜로 움직였는지 확인하기.</strong> 손 하나를 가만히 편 채로 내는 반칙을 막으려고, 제출한 손이 영상만큼 <strong>실제로 움직였는지</strong>(폈다 쥐었다 했는지) 확인합니다.</p>
+    <div class="divider"></div>
+    <p><span class="tag def">방어 ③</span> <strong>영상과 같이 움직였는지 확인하기.</strong> 제출한 손이 영상 속 손과 <strong>같은 타이밍에 같은 방향으로 함께 움직였는지</strong> 비교합니다. 영상을 못 본 로봇의 손동작은 영상과 안 맞아서 여기서 걸려요.</p>
+  </div>
+  <p>고치기 전과 후를 비교하면 이렇습니다.</p>
+  <div class="scoreboard">
+    <div class="score"><span class="tag def">방어 후</span><span class="label">스무고개 공격</span><span class="pct good">100%→0%</span></div>
+    <div class="score"><span class="tag def">방어 후</span><span class="label">가만히 편 손 반칙</span><span class="pct good">40%→0%</span></div>
+    <div class="score"><span class="tag def">방어 후</span><span class="label">규칙대로 따라 한 진짜 사용자</span><span class="pct good">100%</span><span class="note">그대로 통과</span></div>
+  </div>
+  <div class="key"><b>핵심 한 줄:</b> 서버가 입을 다물고(중간 정답을 안 알려주고) 마지막에 전체를 보고 채점하니, 로봇의 스무고개가 막혔습니다. 진짜 사용자는 억울하게 막히지 않았어요.</div>
+
+  <h2><span class="n">7.</span>남는 한계 <span style="font-size:15px;color:var(--muted);font-weight:600;">(정직하게)</span></h2>
+  <p>완벽하진 않습니다. 서버는 여전히 <strong>그 손동작 숫자가 진짜 카메라에서 왔는지</strong> 알 수 없어요. 그래서 올바른 손동작을 <strong>다른 경로로</strong> 손에 넣은 공격자(예를 들어 공개된 영상을 미리 공부한 경우)는 아직 통과할 수 있습니다. 이건 점 좌표만 봐서는 못 막는, 더 어려운 문제예요. “지금 화면 앞에 진짜 사람이 진짜 카메라로 있는 게 맞는지”를 확인하는 문제입니다(이걸 흔히 <strong>‘라이브니스’</strong>라고 불러요).</p>
+
+  <h2><span class="n">8.</span>다른 작업과 겹친 점 <span style="font-size:15px;color:var(--muted);font-weight:600;">(솔직한 확인)</span></h2>
+  <p>사실 이 프로젝트에는 <strong>정지된 사진 한 장으로 뚫는 공격</strong>을 막던 다른 작업이 먼저 있었습니다. 그 작업은 이미 이런 방어를 만들어 뒀어요.</p>
+  <ul>
+    <li><strong>움직임 검사 통과문:</strong> 제출한 손이 영상을 실제로 따라 움직였을 때만 통과시키는 문(門). 위 6번의 방어 ②·③처럼 ‘실제로 움직였는지, 영상과 같이 움직였는지’ 보는 것과 같은 생각이에요.</li>
+    <li><strong>영상 조금씩 잠가서 주기:</strong> 예전엔 영상 파일 전체를 누구나 한 번에 받을 수 있었어요. 이제는 지금 단계에 필요한 짧은 조각만, 그것도 <strong>자물쇠를 걸어(암호화해서)</strong> 하나씩 내줍니다. 그래서 영상을 통째로 미리 모아 두고 답을 만드는 반칙이 어려워져요.</li>
+    <li><strong>응답에서 점수·실패 이유 숨기기:</strong> 서버가 결과를 돌려줄 때 점수나 “왜 떨어졌는지”를 알려주지 않아요.</li>
+  </ul>
+  <p>확인해 보니, <strong>이 방어만으로도 위 5번의 스무고개 공격이 이미 막혔습니다(통과율 0%).</strong> 그래서 이번에 새로 추가한 방어는 그 작업과 상당 부분 <strong>겹칩니다</strong>(게다가 먼저 만든 쪽이 더 완성도가 높아요). 중복이라는 점을 분명히 밝혀 둡니다.</p>
+
+  <h2><span class="n">9.</span>숫자로 한눈에</h2>
+  <p class="sub">공격별 로봇 통과율입니다. (점수는 1점 만점, 0.25점 이상이면 통과)</p>
+  <div class="scoreboard">
+    <div class="score"><span class="tag atk">공격</span><span class="label">영상을 미리 외운 공격</span><span class="pct bad">100%</span></div>
+    <div class="score"><span class="tag atk">공격</span><span class="label">스무고개 공격 (블라인드)</span><span class="pct bad">100%</span><span class="note">0.78 &gt; 사람 0.66</span></div>
+    <div class="score"><span class="tag atk">공격</span><span class="label">영상만 보고 짐작 (블라인드)</span><span class="pct mid">약 10%</span></div>
+    <div class="score"><span class="tag atk">공격</span><span class="label">가만히 편 손 반칙</span><span class="pct mid">40%</span></div>
+    <div class="score"><span class="tag def">방어 후</span><span class="label">스무고개 공격</span><span class="pct good">0%</span></div>
+    <div class="score"><span class="tag def">방어 후</span><span class="label">가만히 편 손 반칙</span><span class="pct good">0%</span></div>
+    <div class="score"><span class="tag def">방어 후</span><span class="label">규칙대로 한 진짜 사용자</span><span class="pct good">100%</span><span class="note">그대로 통과</span></div>
+  </div>
+  <div class="key" style="border-left-color:var(--green);background:var(--green-soft);">
+    <b style="color:var(--green);">전체 핵심 한 줄:</b> 가리는 것만으로는 부족하다. 서버가 <b style="color:var(--green);">정답 힌트(맞다/아니다)를 흘리지 않고</b>, <b style="color:var(--green);">진짜로 움직였는지 맨 마지막에 한 번에 확인</b>해야 로봇의 스무고개를 막을 수 있다.
+  </div>
+
+  <footer>
+    핸드캡차 공격·방어 연구 설명 자료 · 숫자는 1점 만점 채점 기준 · 교육·설명 목적
+  </footer>
+</div>
+</body>
+</html>
