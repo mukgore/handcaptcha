@@ -5,9 +5,10 @@
 읽을 수 있게 풀어 설명한다. 본문은 중학생 역할 리뷰어가 글만 보고 95% 이해할 때까지 다듬었다.
 
 - `public/index.html` — 공격·방어 설명 페이지(웹·인쇄 공용 CSS).
+- `public/passive.html` — 후속편: 수동 검사를 최대한 보완(‘자로 그은 선은 가짜’ 미세움직임 바닥) + 공격 실험 설명 페이지.
 - `public/liveness.html` — 후속편: 라이브니스 보완(‘무궁화 꽃이 피었습니다’ 멈춤 검사) 설명 페이지.
 - `public/figures/` — 그림(개요도, 입력 영상, 블라인드, 손 모델, 화면 등).
-- `public/handcaptcha_easy_explain.pdf` / `public/handcaptcha_liveness_explain.pdf` — 두 설명의 인쇄용 PDF(Chromium `print`로 렌더).
+- `public/handcaptcha_easy_explain.pdf` / `public/handcaptcha_passive_explain.pdf` / `public/handcaptcha_liveness_explain.pdf` — 세 설명의 인쇄용 PDF(Chromium `print`로 렌더).
 - `serve.cjs` — 의존성 없는 정적 파일 서버. `PORT`(기본 10000)에서 `public/`을 서빙.
 
 ## 로컬 실행

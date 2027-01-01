@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>수동 검사를 최대한 — 아주 쉬운 설명</title>
+<style>
+  :root{
+    --ink:#1b2330; --muted:#5a6676; --line:#e3e8ef; --bg:#f6f8fb; --card:#ffffff;
+    --violet:#6b46c1; --violet-soft:#efe9fb; --green:#188a5a; --green-soft:#e7f6ee;
+    --red:#d1495b; --red-soft:#fdecef; --amber:#b7791f; --amber-soft:#fbf3e2;
+  }
+  *{box-sizing:border-box;} html{-webkit-text-size-adjust:100%;}
+  body{margin:0;background:var(--bg);color:var(--ink);line-height:1.75;
+    font-family:'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic','NanumGothic',system-ui,sans-serif;
+    font-size:17px;letter-spacing:-0.01em;}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px 80px;}
+  header.hero{background:linear-gradient(160deg,#3b2a6b,#6b46c1);color:#fff;padding:52px 0 44px;}
+  header.hero .wrap{padding-bottom:0;}
+  .kicker{font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:#cfc2f0;margin:0 0 12px;}
+  h1{font-size:33px;line-height:1.3;margin:0 0 14px;font-weight:800;letter-spacing:-0.02em;}
+  .lede{font-size:17.5px;color:#e4dcf7;margin:0;max-width:640px;}
+  .meta{margin-top:22px;font-size:13.5px;color:#bcaae6;}
+  h2{font-size:23px;font-weight:800;margin:46px 0 4px;letter-spacing:-0.02em;}
+  h2 .n{display:inline-block;min-width:1.9em;color:var(--violet);}
+  .sub{color:var(--muted);font-size:14.5px;margin:0 0 18px;}
+  p{margin:14px 0;} ul{margin:14px 0;padding-left:22px;} li{margin:7px 0;} strong{font-weight:700;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 22px;margin:14px 0;box-shadow:0 1px 2px rgba(20,30,50,.04);}
+  .key{border-left:5px solid var(--violet);background:var(--violet-soft);border-radius:10px;padding:13px 18px;margin:18px 0;font-weight:600;}
+  .key b{color:var(--violet);}
+  figure.line{margin:18px 0;text-align:center;}
+  .linecmp{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .linecmp .c{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card);}
+  .linecmp .c h4{margin:0 0 8px;font-size:14.5px;} .linecmp .c.real h4{color:var(--green);} .linecmp .c.fake h4{color:var(--red);}
+  .linecmp svg{width:100%;height:46px;}
+  .scoreboard{display:grid;grid-template-columns:1fr;gap:10px;margin:18px 0;}
+  .score{display:flex;align-items:center;gap:13px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 15px;}
+  .score .num{flex:none;width:30px;height:30px;border-radius:50%;background:var(--violet);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;}
+  .score .label{flex:1;font-size:14.5px;} .score .pct{flex:none;font-weight:800;font-size:16px;padding:4px 10px;border-radius:9px;min-width:92px;text-align:center;}
+  .pct.good{background:var(--green-soft);color:var(--green);} .pct.bad{background:var(--red-soft);color:var(--red);}
+  .score .note{flex:none;font-size:12px;color:var(--muted);max-width:180px;}
+  footer{border-top:1px solid var(--line);margin-top:56px;padding-top:20px;color:var(--muted);font-size:13px;}
+  footer a{color:var(--violet);}
+  @media(max-width:560px){ h1{font-size:26px;} body{font-size:16px;} h2{font-size:20px;} .linecmp{grid-template-columns:1fr;} .score .note{display:none;} }
+  @media print{
+    body{background:#fff;font-size:11.5pt;line-height:1.6;}
+    header.hero{background:#3b2a6b !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:34px 0;}
+    .card,.key,.score,.pct,.score .num,.linecmp .c{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    h2{margin-top:26px;page-break-after:avoid;} .scoreboard,.key,.card,figure.line{page-break-inside:avoid;}
+    footer{page-break-inside:avoid;} .wrap{max-width:none;padding:0 14mm 14mm;}
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">HandCaptcha · 수동 검사 보완</p>
+    <h1>“자로 그은 선은 가짜”<br>— 사용자를 안 귀찮게 막기</h1>
+    <p class="lede">사용자에게 아무것도 시키지 않는 ‘수동 검사’를 최대한 짜내고, 기존 조건에서 세게 공격해 어디까지 막히고 어디서 뚫리는지 실험한 이야기입니다.</p>
+    <p class="meta">읽는 데 약 6분 · ‘멈춰!’ 능동 검사 이야기의 앞 단계</p>
+  </div>
+</header>
+<div class="wrap">
+
+  <h2><span class="n">0.</span>한 줄 요약</h2>
+  <div class="key">사용자에게 <b>아무것도 시키지 않고</b>(편하게) 들어온 손동작만 분석하는 <b>수동 검사</b>를 최대한 보강했습니다. 핵심은 <b>“너무 매끈하면 가짜”</b> 검사예요. 그리고 기존 조건에서 세게 공격해, 수동만으로 <b>어디까지 막히고 어디서 뚫리는지</b>를 확인했습니다.</div>
+
+  <h2><span class="n">1.</span>왜 ‘수동’을 먼저?</h2>
+  <p>앞서 만든 ‘멈춰!’ 검사(<strong>능동 검사</strong>)는 효과는 좋지만, 사용자가 명령에 반응하느라 <strong>번거롭고 시간도 더 걸려요.</strong> 그래서 순서를 이렇게 잡았습니다.</p>
+  <ul>
+    <li><strong>먼저:</strong> 사용자에게 아무것도 안 시키고, <strong>들어온 손동작만 뜯어보는 수동 검사</strong>를 최대한 짜낸다.</li>
+    <li><strong>그다음:</strong> 그래도 뚫리는 게 실험으로 드러나면, 그때 ‘멈춰!’ 같은 능동 검사를 꺼낸다.</li>
+  </ul>
+  <p>참고로, 기존 수동 검사에는 이런 것들이 이미 있었어요: ①동작이 영상을 잘 따라갔는지, ②손 모양이 자연스러운지, 그리고 ③<strong>“아까 낸 거랑 똑같은 손동작이면 탈락”시키는 ‘재사용 검사’</strong>. (③은 뒤 4번에서 다시 나와요.)</p>
+  <div class="key"><b>핵심 한 줄:</b> 사용자를 불편하게 하는 검사는 아껴 두고, <b>티 안 나는 수동 검사부터</b> 최대한 쓴다.</div>
+
+  <h2><span class="n">2.</span>새 수동 검사 — “자로 그은 선은 가짜”</h2>
+  <p>사람이 아무리 똑바로 선을 그어도 손은 <strong>미세하게 떨려요.</strong> 반대로 자로 그은 선은 <strong>완벽하게 매끈</strong>하죠. 손동작도 똑같아요.</p>
+  <figure class="line">
+    <div class="linecmp">
+      <div class="c real"><h4>진짜 손 (미세하게 떨림)</h4>
+        <svg viewBox="0 0 200 40" preserveAspectRatio="none"><polyline fill="none" stroke="#188a5a" stroke-width="2"
+          points="2,22 12,19 22,23 32,18 42,24 52,20 62,17 72,23 82,19 92,25 102,18 112,22 122,17 132,24 142,20 152,23 162,18 172,22 182,19 198,21"/></svg></div>
+      <div class="c fake"><h4>가짜 (자로 그은 듯 매끈)</h4>
+        <svg viewBox="0 0 200 40" preserveAspectRatio="none"><polyline fill="none" stroke="#d1495b" stroke-width="2"
+          points="2,28 30,25 60,22 90,20 120,19 150,19 180,20 198,21"/></svg></div>
+    </div>
+  </figure>
+  <ul>
+    <li><strong>진짜 손</strong>(진짜 카메라로 잡은 것)은 가만히 있어도 아주 작게 <strong>계속 떨립니다.</strong> 카메라가 완벽하지 않아 생기는 미세한 흔들림(‘센서 잡음’)에, 실제 손 떨림까지 섞여서요.</li>
+    <li><strong>가짜</strong>(몇 개 자세만 알아내서 그 사이를 부드럽게 이어 붙인 것)는 <strong>너무 매끈</strong>해요. 떨림이 거의 없어요.</li>
+  </ul>
+  <p>그래서 서버가 손동작에 <strong>아주 작은 떨림이 있는지</strong>를 봅니다. 떨림이 기준보다 적으면 = <strong>너무 매끈하면 가짜</strong>로 보고 탈락시켜요. 실제로 재보니 <strong>진짜 손의 떨림이 매끈한 가짜보다 약 4배(많게는 10배 넘게) 컸고</strong>, 그 사이에 기준선을 그으니 둘이 깨끗하게 갈렸습니다.</p>
+  <p>이 검사의 좋은 점: <strong>사용자는 아무것도 안 해도 돼요.</strong> 평소대로 따라 하면, 진짜 손의 자연스러운 떨림이 알아서 통과시켜 줍니다.</p>
+  <div class="key"><b>핵심 한 줄:</b> 진짜 손은 미세하게 떨리고 가짜는 너무 매끈하다. 이 떨림을 보면 ‘자로 그은’ 가짜를 걸러낼 수 있다.</div>
+
+  <h2><span class="n">3.</span>이 검사가 왜 중요해?</h2>
+  <p>예전 공격(스무고개로 몇 개 자세만 알아낸 뒤 그 사이를 부드럽게 이어 붙이는 방식)은, 사실 <strong>‘동작이 영상을 잘 따라갔나’ 검사</strong>와 <strong>‘손 모양이 자연스럽나’ 검사</strong>는 통과해 버렸어요. 그런데 <strong>“너무 매끈” 검사 하나가 그걸 전부 잡았습니다.</strong></p>
+  <p>중요한 이유: 공격자가 <strong>“몇 개 자세만 알아내서 대충 이어 붙이는 싼 방법”</strong>을 못 쓰게 만들어요. 이제 뚫으려면 <strong>진짜 손동작 전체를 통째로 훔쳐야</strong> 합니다. 훨씬 번거로워졌죠.</p>
+  <div class="key"><b>핵심 한 줄:</b> 새 검사는 공격자를 ‘싸게 대충 만들기’에서 ‘전체를 통째로 훔치기’로 밀어냅니다.</div>
+
+  <h2><span class="n">4.</span>최대한 공격해 봤어요 <span style="font-size:15px;color:var(--muted);font-weight:600;">(기존 조건 그대로)</span></h2>
+  <p class="sub">수동 검사만 켜 둔 서버에, 공격을 단계별로 점점 세게 해봤습니다. (각 8번씩)</p>
+  <div class="scoreboard">
+    <div class="score"><span class="num">①</span><span class="label">가만히 편 손</span><span class="pct good">통과 0</span><span class="note">자세도 안 맞고, 너무 매끈해 탈락</span></div>
+    <div class="score"><span class="num">②</span><span class="label">몇 자세만 알아내 이어 붙인 가짜</span><span class="pct good">통과 0</span><span class="note">← ‘너무 매끈’ 검사가 전부 잡음</span></div>
+    <div class="score"><span class="num">③</span><span class="label">진짜 손동작 전체를 그대로 복사</span><span class="pct good">통과 2 / 8</span><span class="note">나머지 6은 ‘재사용 검사’에 걸림</span></div>
+    <div class="score"><span class="num">④</span><span class="label">전체를 복사하되 매번 조금씩 손봐서 제출</span><span class="pct bad">통과 5 / 8</span><span class="note">← 여기서 뚫림</span></div>
+  </div>
+  <p>②는 ‘동작 따라가기’·‘손 모양’ 검사를 <strong>통과했는데도</strong> 새 ‘너무 매끈’ 검사가 8번 다 잡았어요. ③은 진짜 동작을 <strong>그대로</strong> 복사하니 매끈함·모양 검사는 통과하지만, <strong>같은 8개 영상을 계속 재사용</strong>하다 보니 ③의 ‘재사용 검사’(아까 본 거랑 똑같다)에 6번이 걸렸습니다. ④는 그걸 피하려고 <strong>훔친 진짜 동작을 아주 살짝씩만 손봐서</strong>(위치·크기를 미세하게 바꾸고 몇 프레임을 빼서) 매번 다르게 낸 거예요. 그러니 재사용 검사도 피하고 — <strong>5번이나 통과</strong>했습니다.</p>
+  <div class="key"><b>핵심 한 줄:</b> ①②③까지는 수동 검사로 막혔는데, <b>④(전체를 훔쳐 매번 살짝 바꾸기)에서 뚫렸습니다.</b></div>
+
+  <h2><span class="n">5.</span>왜 ④는 수동으로 못 막나? <span style="font-size:15px;color:var(--muted);font-weight:600;">(수동의 천장)</span></h2>
+  <p>이유는 근본적이에요. ④는 <strong>진짜 손동작을 그대로 쓰기 때문에</strong>, 떨림도 진짜고 움직임도 진짜예요. 서버가 받는 숫자만 놓고 보면 <strong>훔친 진짜 동작</strong>과 <strong>지금 살아있는 사람의 진짜 동작</strong>이 <strong>똑같이</strong> 생겼습니다. 그러니 “들어온 걸 뜯어보기만” 하는 수동 검사로는 둘을 구별할 방법이 없어요.</p>
+  <p>“같은 동작 또 냈네?”(재사용) 검사를 더 빡빡하게 조이면 어떨까요? 그러면 이번엔 <strong>같은 짧은 영상을 따라 한 서로 다른 진짜 사람들</strong>까지 “재사용”으로 오해해서 <strong>억울하게 막아 버려요.</strong> 그래서 무작정 조일 수도 없어요.</p>
+  <div class="key"><b>핵심 한 줄:</b> 훔친 진짜 동작은 수동적으로는 라이브와 똑같아 보인다. 이게 수동 검사의 천장이다.</div>
+
+  <h2><span class="n">6.</span>그래서 결론은 — 능동 검사는 ‘이때’ 쓴다</h2>
+  <ul>
+    <li><strong>수동으로 최대한 막았습니다.</strong> 가만히 있기, 대충 이어 붙이기, 단순 재사용 — 전부 막혔고, <strong>사용자는 아무 불편도 없습니다.</strong></li>
+    <li><strong>수동으로 못 막는 건 ④</strong>(전체를 훔쳐 매번 바꾸기)뿐이고, 그건 좌표만 봐선 라이브와 구별이 안 되기 때문입니다.</li>
+    <li><strong>바로 여기서</strong> 앞서 만든 <strong>‘멈춰!’ 능동 검사</strong>가 값을 합니다. 훔친 동작은 예고 없는 “멈춰!”에 반응하지 못하니까요. 대신 사용자가 조금 번거로우니, <strong>수동을 다 쓴 뒤 ④ 같은 구멍이 실제로 확인될 때</strong> 켜는 게 맞습니다.</li>
+  </ul>
+  <div class="key" style="border-left-color:var(--amber);background:var(--amber-soft);">
+    <b style="color:var(--amber);">전체 핵심 한 줄:</b> 사용자를 편하게 두는 <b>수동 검사를 최대한 먼저</b> 쓰고(‘너무 매끈한 가짜’까지 잡음), 그래도 <b>훔친 진짜 동작</b>에 뚫리는 게 실험으로 보이면, 그때 <b>‘멈춰!’ 능동 검사</b>를 켠다.
+  </div>
+
+  <footer>
+    👉 이어서: <a href="liveness.html">‘멈춰!’ 능동 검사 — 무궁화 꽃이 피었습니다</a> · 👈 처음: <a href="index.html">핸드캡차 공격과 방어</a><br>
+    핸드캡차 수동 검사 보완 + 공격 실험 설명 자료 · 교육·설명 목적
+  </footer>
+</div>
+</body>
+</html>
