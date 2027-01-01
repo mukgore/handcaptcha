@@ -2,11 +2,12 @@
 python3 photo_attack.py MODEL PHOTO OUT_DIR SECONDS SEEDS [FIRST_SEED=0]   (needs: pip install mediapipe opencv-python-headless numpy)
 Kinds: static | repeat (looped move/turn/zoom/tilt) | random (random move/turn/zoom/tilt) |
 warp (random + elastic distortion) | foldwarp (random + each finger squashed at random times).
-Writes one JSON landmark stream per kind/seed (played by run_stream.cjs) and two sample frames."""
+Writes one JSON landmark stream per kind/seed (played by run_stream.cjs) and two sample frames.
+With FRAMES=12 it only saves 12 evenly spaced frames per video (for hands_check.cjs), without running MediaPipe on them."""
 import cv2,sys,json,os,numpy as np,mediapipe as mp
 from mediapipe.tasks import python as P
 from mediapipe.tasks.python import vision as V
-model,photo,out,secs,seeds=sys.argv[1:6];secs=float(secs);first=int(sys.argv[6]) if len(sys.argv)>6 else 0;FPS=30;S=480
+model,photo,out,secs,seeds=sys.argv[1:6];secs=float(secs);first=int(sys.argv[6]) if len(sys.argv)>6 else 0;FPS=30;S=480;FRAMES=int(os.environ.get('FRAMES',0))
 name=os.path.splitext(os.path.basename(photo))[0]
 im=cv2.imread(photo)
 if name in('left_hands','right_hands'): im=im[:,:im.shape[1]//2]
@@ -48,9 +49,13 @@ def run(kind,seed):
             img=cv2.remap(base,mx.astype(np.float32),my.astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
         img=cv2.warpPerspective(img,M,(S,S),borderMode=cv2.BORDER_REPLICATE)
         img=np.clip(img.astype(np.int16)+rng.integers(-4,5,img.shape),0,255).astype(np.uint8)
+        if FRAMES:
+            if i%(n//FRAMES)==15:cv2.imwrite(f'{out}/{kind}_{name}_{seed}_{i//(n//FRAMES)}.jpg',img)
+            continue
         if i==60 or i==90:cv2.imwrite(f'{out}/{kind}_{name}_{seed}_{i}.jpg',img)
         r=d.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(img,cv2.COLOR_BGR2RGB)),i*33+1)
         res.append([[round(p.x,4),round(p.y,4),round(p.z,4)] for p in r.hand_landmarks[0]] if r.hand_landmarks else None)
+    if FRAMES:return
     json.dump({'kind':kind,'photo':name,'seed':seed,'fps':FPS,'frames':res},open(f'{out}/{kind}_{name}_{seed}.json','w'));print(kind,name,seed,sum(x is not None for x in res),n,flush=True)
 for seed in range(first,first+int(seeds)):
     for kind in ['static','repeat','random','warp','foldwarp']:

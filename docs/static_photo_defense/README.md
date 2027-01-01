@@ -1,5 +1,7 @@
 # 정지 사진 입력 공격 방어 (2026-12-31)
 
+쉬운 설명: [손동작_CAPTCHA_쉬운_설명.pdf](../손동작_CAPTCHA_쉬운_설명.pdf)
+
 대상: `handcaptcha.onrender.com` (브랜치 `security/server-side-verification`). 오디오판과 다른 배포본은 바꾸지 않았다.
 
 ## 1. 문제
@@ -42,6 +44,27 @@
 왼쪽부터 fist, left_hands, open_palm, pointing_up, right_hands, thumb_up, victory, woman_hands. open_palm은 연구팀 촬영본이고, 나머지는 MediaPipe 공개 시험 사진(`https://storage.googleapis.com/mediapipe-assets/<이름>.jpg`)이다.
 
 ![왜곡 예: random, warp, foldwarp](images/w.png)
+
+### 변형한 사진이 MediaPipe Hands에 손으로 인식되는가 (2027-01-01 추가)
+
+공격이 "손으로 인식되지 않아서" 막힌 것인지 확인했다. 아래 1c에 쓴 스트림 104개(시드 100~102)를 두 가지로 쟀다.
+
+| 종류 | 브라우저용 MediaPipe Hands, 한 장씩 | 파이썬용 Hand Landmarker, 영상 전체 프레임 |
+|---|---|---|
+| `static` | 96/96 (100%) | 3,360/3,360 (100%) |
+| `repeat` | 288/288 (100%) | 10,080/10,080 (100%) |
+| `random` | 288/288 (100%) | 10,080/10,080 (100%) |
+| `warp` | 269/288 (93.4%) | 9,927/10,080 (98.5%) |
+| `foldwarp` | 242/288 (84.0%) | 9,082/10,080 (90.1%) |
+
+- 브라우저 시험은 배포본과 같은 `@mediapipe/hands@0.4.1675469240`과 설정(`modelComplexity` 1, 검출 0.35, 추적 0.4)을 쓴다. 스트림마다 12장을 뽑아 추적을 초기화하고 한 장씩 넣었다. 파이썬 시험은 앞 프레임의 추적을 이어 쓰므로 두 열은 바로 비교할 수 없다.
+- `static`, `repeat`, `random`은 모두 인식됐는데도 통과가 0이므로 인식 실패로 막힌 것이 아니다. `warp`와 `foldwarp`는 놓친 프레임만큼 공격이 불리했을 수 있다.
+- 1c의 416번 중 288번은 기존 자세 확인이나 점수에서, 128번은 점수는 넘고 움직임 관문에서 떨어졌다.
+- 점의 위치가 맞는지는 아래 25장만 눈으로 확인했다. 많이 줄인 손가락에서는 점이 손가락 밖으로 조금 벗어난다.
+
+![인식된 21점. 위부터 static, repeat, random, warp, foldwarp](images/photo_attacks_landmarks.jpg)
+
+브라우저 결과: `results/photo_hands_recognition.jsonl` (`k`는 몇 번째 장인지, `score`는 왼손/오른손 판정 점수)
 
 ### 결과 (통과 수 / 시도)
 
@@ -150,6 +173,14 @@ python3 attack-harness/photo/photo_attack.py hand_landmarker.task fist.jpg strea
 
 ```bash
 node attack-harness/photo/run_stream.cjs http://127.0.0.1:8801 streams 4 photo.jsonl 400
+```
+
+```bash
+FRAMES=12 python3 attack-harness/photo/photo_attack.py hand_landmarker.task fist.jpg frames 14 3 100
+```
+
+```bash
+node attack-harness/photo/hands_check.cjs node_modules/@mediapipe/hands frames recognition.jsonl
 ```
 
 ```bash
