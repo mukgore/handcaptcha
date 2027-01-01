@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가짜 창문을 막는 법 — 가상 카메라 주입 대응</title>
+<style>
+  :root{
+    --ink:#1b2330; --muted:#566170; --line:#e2e8ee; --bg:#f5f8f8; --card:#ffffff;
+    --teal:#0f766e; --teal-soft:#d9efec; --teal-ink:#0b5a53;
+    --green:#188a5a; --green-soft:#e7f6ee; --red:#c53d4d; --red-soft:#fbe9ec;
+    --amber:#a8731a; --amber-soft:#f8f1e0;
+  }
+  *{box-sizing:border-box;} html{-webkit-text-size-adjust:100%;}
+  body{margin:0;background:var(--bg);color:var(--ink);line-height:1.75;
+    font-family:'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic','NanumGothic',system-ui,sans-serif;
+    font-size:17px;letter-spacing:-0.01em;}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px 80px;}
+  header.hero{background:linear-gradient(160deg,#0b4f49,#0f766e);color:#fff;padding:52px 0 44px;}
+  header.hero .wrap{padding-bottom:0;}
+  .kicker{font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:#b4e0da;margin:0 0 12px;}
+  h1{font-size:32px;line-height:1.3;margin:0 0 14px;font-weight:800;letter-spacing:-0.02em;}
+  .lede{font-size:17.5px;color:#d7ece9;margin:0;max-width:650px;}
+  .meta{margin-top:22px;font-size:13.5px;color:#9fd0c9;}
+  h2{font-size:23px;font-weight:800;margin:46px 0 4px;letter-spacing:-0.02em;}
+  h2 .n{display:inline-block;min-width:1.9em;color:var(--teal);}
+  p{margin:14px 0;} ul{margin:14px 0;padding-left:22px;} li{margin:7px 0;} strong{font-weight:700;}
+  .key{border-left:5px solid var(--teal);background:var(--teal-soft);border-radius:10px;padding:13px 18px;margin:18px 0;font-weight:600;}
+  .key b{color:var(--teal-ink);}
+  .quote{border-left:3px dashed var(--teal);background:#f0f8f7;border-radius:8px;padding:10px 16px;margin:14px 0;color:#2c4a47;font-size:15.5px;}
+  .rec{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:2px 22px 14px;margin:16px 0;box-shadow:0 1px 2px rgba(20,40,40,.05);}
+  .rec .head{display:flex;align-items:center;gap:12px;margin:16px 0 6px;}
+  .rec .num{flex:none;width:34px;height:34px;border-radius:50%;background:var(--teal);color:#fff;font-weight:800;font-size:18px;display:flex;align-items:center;justify-content:center;}
+  .rec .ttl{font-size:18px;font-weight:800;flex:1;letter-spacing:-0.01em;}
+  .tag{flex:none;font-size:11.5px;font-weight:800;padding:3px 10px;border-radius:999px;white-space:nowrap;}
+  .tag.main{background:var(--teal-soft);color:var(--teal-ink);} .tag.sub{background:#eef1f4;color:var(--muted);}
+  .tag.root{background:var(--green-soft);color:var(--green);} .tag.warn{background:var(--amber-soft);color:var(--amber);}
+  .rec p{margin:9px 0;} .rec .mini{font-size:14px;color:var(--teal-ink);font-weight:700;margin-top:10px;}
+  footer{border-top:1px solid var(--line);margin-top:56px;padding-top:20px;color:var(--muted);font-size:13px;}
+  footer a{color:var(--teal);}
+  @media(max-width:560px){ h1{font-size:25px;} body{font-size:16px;} h2{font-size:20px;} .rec .ttl{font-size:16.5px;} .tag{display:none;} }
+  @media print{
+    body{background:#fff;font-size:11.5pt;line-height:1.6;}
+    header.hero{background:#0b4f49 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:34px 0;}
+    .key,.rec,.quote,.num,.tag{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    h2{margin-top:26px;page-break-after:avoid;} .rec,.key,.quote{page-break-inside:avoid;}
+    footer{page-break-inside:avoid;} .wrap{max-width:none;padding:0 14mm 14mm;}
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">HandCaptcha · 가상 카메라 주입 대응</p>
+    <h1>가짜 창문을 막는 법<br>— 진짜 영상을 끼워 넣는 공격</h1>
+    <p class="lede">카메라를 속여 ‘미리 찍은 진짜 사람 영상’을 몰래 흘려보내는 공격은 내용이 다 진짜라 뜯어봐도 못 막습니다. 그럼 어떻게 막을까요? 방법 5가지를 쉽게 풀었습니다.</p>
+    <p class="meta">읽는 데 약 6분 · ‘수동의 천장’ 이야기의 더 센 버전</p>
+  </div>
+</header>
+<div class="wrap">
+
+  <h2><span class="n">0.</span>한 줄 요약</h2>
+  <div class="key">공격자가 카메라를 속여 <b>진짜 사람의 진짜 영상을 몰래 끼워 넣는</b> 공격(가상 카메라 주입)은, 영상이 다 진짜라 뜯어봐도 못 막습니다. 그래서 <b>“지금 이 순간 실시간으로만 풀 수 있는 숙제”</b>(미리 준비 못 하고 그 자리에서만 답할 수 있는 문제)를 <b>여러 개 동시에</b> 시켜, 미리 만든 영상은 못 풀게 하는 게 핵심이에요.</div>
+
+  <h2><span class="n">1.</span>무슨 공격이야? — “가짜 창문”</h2>
+  <p>영화에서 은행털이범이 CCTV에 <strong>미리 찍어 둔 평화로운 영상</strong>을 틀어 놓고 금고를 터는 장면, 본 적 있죠? 경비원 화면엔 “아무 일 없음”만 계속 나와요.</p>
+  <p>가상 카메라 주입이 딱 이거예요.</p>
+  <ul>
+    <li>보통은 <strong>진짜 카메라</strong>가 찍은 걸 서버가 받아요.</li>
+    <li>공격자는 카메라인 <strong>척하는 가짜 장치</strong>(가상 카메라)를 끼워서, 서버에 <strong>미리 준비한 영상</strong>을 흘려보내요. 그 영상이 <strong>진짜 사람이 진짜로 손동작 한 영상</strong>이면?</li>
+  </ul>
+  <p>서버가 받는 건 전부 <strong>진짜</strong>예요. 진짜 손, 진짜 떨림, 진짜 움직임. 그래서 <strong>“영상만 뜯어보는 검사”로는 구별할 방법이 원리상 없어요.</strong> (앞 글의 ‘수동의 천장’과 같은 이야기예요.)</p>
+  <div class="key"><b>핵심 한 줄:</b> 미리 찍은 ‘진짜 사람 영상’을 카메라인 척 끼워 넣으면, 내용이 다 진짜라 내용 검사로는 못 막는다.</div>
+
+  <h2><span class="n">2.</span>그럼 어떻게? — “지금 이 순간”만 풀 수 있는 숙제</h2>
+  <p>못 막는 이유가 “<strong>미리</strong> 찍은 영상”이라는 데 있으니, 해법은 간단해요. <strong>미리 준비할 수 없는, 지금 이 순간에만 답할 수 있는 숙제</strong>를 내는 거예요. 녹화본은 ‘지금’ 무슨 일이 일어날지 모르니까 못 풀어요.</p>
+  <p>아래 5가지는 그 숙제를 <strong>여러 개, 서버가 직접</strong> 내는 방법입니다.</p>
+
+  <h2><span class="n">3.</span>권고 5가지</h2>
+
+  <div class="rec">
+    <div class="head"><span class="num">①</span><span class="ttl">빛 검사를 ‘진짜로’ 켜고, 서버가 직접 확인</span><span class="tag main">주 방어</span></div>
+    <p>화면으로 <strong>무작위 색 빛</strong>(빨강→초록→흰색…)을 손에 비춰요. 진짜 손이 거기 있으면 그 빛이 <strong>피부에 반사</strong>돼요. 그런데 <strong>미리 찍은 영상</strong>은 ‘지금 화면이 무슨 색일지’ 몰라서 반사를 못 만들어요. → 녹화본 탈락.</p>
+    <p>두 가지를 고쳐야 힘을 써요.</p>
+    <ul>
+      <li>지금은 이 검사가 <strong>‘구경만’ 하고 실제로 떨어뜨리진 않아요.</strong> 이걸 <strong>진짜 차단으로 켜야</strong> 해요.</li>
+      <li>지금은 <strong>공격자(브라우저)가 “반사 잘 됐어요”라고 숫자만 보내면 서버가 믿어요.</strong> 그래서 <strong>서버가 영상 조각을 직접 받아 자기가 계산</strong>해야 숫자만 지어내는 걸 막아요.</li>
+      <li>답하는 <strong>시간(지연)을 아주 짧게</strong> 잡아요. <strong>왜냐면</strong> 가짜 영상을 중간에 끼워 넣으려면 그걸 처리하느라 시간이 조금 더 걸리는데, 답할 시간을 짧게 주면 그 <strong>느려터진 주입 장치가 제때 못 맞춰서 걸려요.</strong></li>
+    </ul>
+    <div class="quote">비유: 은행에서 “<strong>지금</strong> 화면에 뜬 숫자를 읽어 보세요”라고 시키는 것. 녹화본은 그 숫자를 모르고, “읽었어요”라고 말로만 하는 것도 안 통해요(직원이 직접 확인하니까).</div>
+    <p class="mini">핵심: 무작위 빛을 비춰 반사를 보되, 서버가 직접·빠르게 확인한다. 녹화본은 ‘지금 색’을 모른다.</p>
+  </div>
+
+  <div class="rec">
+    <div class="head"><span class="num">②</span><span class="ttl">‘멈춰!’ 동작 검사도 같이</span><span class="tag main">함께</span></div>
+    <p>앞서 만든 <strong>예고 없는 “멈춰!” 검사</strong>(능동 검사)를 ①과 <strong>함께</strong> 써요. 그러면 공격자는 <strong>빛 숙제</strong>와 <strong>동작 숙제</strong>를 <strong>둘 다, 동시에, 실시간으로</strong> 풀어야 해요. 하나만 속이긴 쉬워도 <strong>둘을 한꺼번에</strong> 실시간으로 속이는 건 훨씬 어렵고 비싸요.</p>
+    <p class="mini">핵심: 빛 + 동작 두 숙제를 동시에 내면, 실시간으로 둘 다 속이긴 훨씬 어렵다.</p>
+  </div>
+
+  <div class="rec">
+    <div class="head"><span class="num">③</span><span class="ttl">가상 카메라 자체를 찾아내기</span><span class="tag sub">보조</span></div>
+    <p>알려진 <strong>가상 카메라 프로그램 이름·흔적</strong>을 보고 걸러내요. 다만 공격자가 이름을 숨기거나 새 장치를 쓰면 피할 수 있어서, <strong>단독 방어는 안 되고 보조</strong>로만 써요.</p>
+    <p class="mini">핵심: 가상 카메라 티를 찾아 걸러내되, 숨기면 피하니 보조용.</p>
+  </div>
+
+  <div class="rec">
+    <div class="head"><span class="num">④</span><span class="ttl">근본 — “이 진짜 기기·진짜 카메라에서 왔음” 증명</span><span class="tag root">근본</span></div>
+    <p>가장 확실한 뿌리는, 영상이 <strong>진짜 기기의 진짜 카메라 경로에서 나왔다</strong>는 걸 증명하게 하는 거예요. 두 가지를 써요.</p>
+    <ul>
+      <li><strong>진짜 기기 도장:</strong> 휴대폰 <strong>앱</strong>이라면 운영체제(애플·안드로이드)가 “이건 진짜 기기예요”라는 <strong>인증 도장</strong>을 찍어 줘요.</li>
+      <li><strong>카메라 지문:</strong> 카메라 부품은 <strong>만들 때 미세하게 달라서</strong>, 똑같은 걸 찍어도 카메라마다 <strong>아주 조금씩 다른 얼룩</strong>이 남아요. 이게 사람 지문처럼 ‘그 카메라만의 표식’이 돼요. “이 카메라가 찍은 것만” 받으면, 끼워 넣은 영상은 그 도장·지문이 없어서 걸려요.</li>
+    </ul>
+    <p>단, 이건 <strong>앱일 때</strong> 잘 돼요. 그냥 <strong>웹 브라우저</strong>에서는 어려운데, <strong>왜냐면</strong> 웹 브라우저는 보안상 그런 <strong>‘기기 도장’을 꺼내 쓸 권한이 없기</strong> 때문이에요. (가능한 선까지만.)</p>
+    <p class="mini">핵심: ‘이 진짜 카메라에서 온 영상만 받기’가 가장 근본적. 단 앱에서 잘 되고, 웹은 도장을 못 꺼내 써 한계.</p>
+  </div>
+
+  <div class="rec">
+    <div class="head"><span class="num">⑤</span><span class="ttl">딜레마 — ①④는 ‘영상을 조금 봐야’ 돼요</span><span class="tag warn">사생활</span></div>
+    <p>문제가 하나 있어요. ①(서버가 반사 확인)과 ④(센서 지문)는 서버가 <strong>영상 픽셀을 조금이라도 봐야</strong> 가능해요. 그런데 우리 시스템의 원칙은 <strong>“서버는 손 좌표(점들)만 보고 영상은 안 본다”</strong>(사생활 보호)였어요. 충돌하죠.</p>
+    <p><strong>절충:</strong> 얼굴 같은 민감한 부분은 보지 말고, <strong>누구인지 알아볼 수 없는(개인을 드러내지 않는) ‘손바닥 피부 작은 조각’</strong>만 빛 반사 확인용으로 잠깐 봐요. 나머지 영상은 여전히 암호로 잠가 둬요.</p>
+    <p class="mini">핵심: 반사·지문을 보려면 픽셀이 필요 → 얼굴 말고 ‘손 피부 작은 조각’만 봐서 사생활과 균형.</p>
+  </div>
+
+  <h2><span class="n">4.</span>결론 — 완벽은 없지만, 비용을 크게 올린다</h2>
+  <ul>
+    <li>미리 찍은 진짜 영상 주입은 <strong>내용으론 못 막아요.</strong> 그래서 <strong>“지금 이 순간에만 풀 수 있는 숙제”</strong>를 냅니다.</li>
+    <li><strong>①빛 + ②동작</strong>을 서버가 직접·실시간으로 내면, 공격자는 <strong>두 숙제를 동시에 실시간으로</strong> 풀어야 해서 매우 어려워져요.</li>
+    <li><strong>③가상캠 탐지</strong>는 보조, <strong>④기기·카메라 증명</strong>은 가장 근본(앱에서 잘 됨).</li>
+    <li><strong>⑤</strong>처럼 ‘영상을 조금 봐야 하는’ 검사는 <strong>손 피부 작은 조각만</strong> 봐서 사생활과 균형을 잡아요.</li>
+  </ul>
+  <div class="key" style="border-left-color:var(--amber);background:var(--amber-soft);">
+    <b style="color:var(--amber);">전체 핵심 한 줄:</b> 끼워 넣은 ‘진짜 영상’은 내용으론 못 막으니, <b>무작위·실시간·서버 확인 숙제(빛+동작)</b>를 여러 개 겹치고 <b>‘진짜 카메라 증명’</b>으로 뿌리를 잠그되, 필요한 픽셀은 <b>손 피부 조각만</b> 봐서 사생활을 지킨다. 완벽 차단은 없어도 공격 비용을 크게 올리는 게 목표예요.
+  </div>
+
+  <footer>
+    👈 앞 이야기: <a href="index.html">핸드캡차 공격과 방어</a> · <a href="passive.html">수동 검사를 최대한</a> · <a href="liveness.html">‘멈춰!’ 능동 검사</a><br>
+    가상 카메라 주입 대응 조사 설명 자료 · 교육·설명 목적
+  </footer>
+</div>
+</body>
+</html>
