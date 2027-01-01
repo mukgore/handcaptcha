@@ -4,9 +4,10 @@
 핸드캡차에 대한 공격(영상 암기, 블라인드, 스무고개 매칭-오라클)과 방어를 전문 지식 없이도
 읽을 수 있게 풀어 설명한다. 본문은 중학생 역할 리뷰어가 글만 보고 95% 이해할 때까지 다듬었다.
 
-- `public/index.html` — 자기완결 설명 페이지(웹·인쇄 공용 CSS).
+- `public/index.html` — 공격·방어 설명 페이지(웹·인쇄 공용 CSS).
+- `public/liveness.html` — 후속편: 라이브니스 보완(‘무궁화 꽃이 피었습니다’ 멈춤 검사) 설명 페이지.
 - `public/figures/` — 그림(개요도, 입력 영상, 블라인드, 손 모델, 화면 등).
-- `public/handcaptcha_easy_explain.pdf` — 같은 내용의 인쇄용 PDF(Chromium `print`로 렌더).
+- `public/handcaptcha_easy_explain.pdf` / `public/handcaptcha_liveness_explain.pdf` — 두 설명의 인쇄용 PDF(Chromium `print`로 렌더).
 - `serve.cjs` — 의존성 없는 정적 파일 서버. `PORT`(기본 10000)에서 `public/`을 서빙.
 
 ## 로컬 실행
