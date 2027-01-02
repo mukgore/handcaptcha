@@ -47,6 +47,18 @@
     <div class="verdict" id="verdict"></div>
     <div id="checks"></div>
   </div>
+  <div class="card">
+    <b>C. 기기 도장 (WebAuthn 패스키)</b> <span class="note">(웹에서 가능한 "진짜 기기" 증명 — 실제 동작)</span>
+    <p class="note" style="margin:8px 0">브라우저의 플랫폼 인증기(지문·Face ID·PIN)가 <b>빼낼 수 없는 기기 열쇠</b>로 서버의 1회용 난수에 서명해, "이 기기가 맞다"를 증명합니다. (등록 → 증명 순서)</p>
+    <div>
+      <button id="waReg" class="sec">① 패스키 등록(도장 만들기)</button>
+      <button id="waAuth" disabled>② 도장 받기(서명)</button>
+    </div>
+    <div class="status" id="waSt">이 기기에 패스키가 있으면 바로 ②, 없으면 ①부터.</div>
+    <div id="waOut"></div>
+    <p class="note" style="margin-top:8px">한계: 이 데모는 "이 기기의 하드웨어 열쇠가 지금 서명했다"(기기 바인딩)까지 검증합니다. "진짜 애플/구글 정품 기기"까지 보려면 제조사 인증서 체인(App Attest/Play Integrity) 검증이 더 필요합니다. 또한 WebAuthn은 <b>기기</b>까지 묶지 <b>카메라</b>까지는 못 묶어요 → PRNU 등록과 함께 써야 완성.</p>
+  </div>
+
   <p class="note">이 데모는 ④ 근본(PRNU 등록 + 기기 증명)까지 서버측 로직을 enforce로 실행합니다. 웹은 플랫폼 증명 토큰이 없어 ④ 증명 층은 advisory로 표시됩니다(앱에서 enforce 가능). 설명 자료(공격·방어 → 수동 → 멈춰 → 가짜 창문 → 만들어서 때려봤다)와 같은 연구.</p>
 </div>
 <script>
@@ -114,6 +126,42 @@ $('#btnVerify').onclick=async()=>{ $('#verdict').textContent=''; $('#checks').in
     adv('④ 카메라 등록대조(PRNU)', c.cameraEnrol.ok, c.cameraEnrol.note?'등록 안 됨':('pce='+c.cameraEnrol.pce+' — 웹 작은 패치론 불안정')) +
     adv('③ 가상카메라', !c.virtualCam.suspicious, (c.virtualCam.activeVirtual?'활성 카메라가 가상캠':(c.virtualCam.otherVirtualPresent?'활성 카메라는 정상 · 기기목록에 가상캠 존재(예: OBS)':'정상'))+' · label="'+(r.cameraLabel||'')+'"') +
     adv('④ 기기 증명', c.attestation.ok, '웹은 플랫폼 증명 토큰 없음');
+};
+
+// ---- WebAuthn passkey "device stamp" ----
+const b2ab=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');const pad='='.repeat((4-s.length%4)%4);const bin=atob(s+pad);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer;};
+const ab2b=buf=>{const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');};
+$('#waReg').onclick=async()=>{ $('#waOut').innerHTML=''; $('#waSt').textContent='패스키 등록 중… 기기 잠금해제(지문/Face ID/PIN)를 해주세요.';
+  try{
+    const o=await post('/api/webauthn/register/options',{deviceId:dev});
+    const c=await navigator.credentials.create({publicKey:{
+      challenge:b2ab(o.challenge), rp:o.rp,
+      user:{id:b2ab(o.user.id), name:o.user.name, displayName:o.user.displayName},
+      pubKeyCredParams:o.pubKeyCredParams, authenticatorSelection:o.authenticatorSelection,
+      attestation:o.attestation, timeout:o.timeout }});
+    const r=await post('/api/webauthn/register/verify',{deviceId:dev, response:{
+      attestationObject:ab2b(c.response.attestationObject), clientDataJSON:ab2b(c.response.clientDataJSON) }});
+    if(r.ok){ $('#waSt').textContent='패스키 등록 완료. 이제 ②도장 받기를 누르세요.'; $('#waAuth').disabled=false;
+      $('#waOut').innerHTML='<div class="chk"><b>등록</b> <span class="pass">OK</span> <span class="note">alg='+r.alg+' · aaguid='+(r.aaguid||'-')+'</span></div>'; }
+    else $('#waSt').textContent='등록 실패: '+(r.why||JSON.stringify(r));
+  }catch(e){ $('#waSt').textContent='등록 취소/실패: '+e.message; }
+};
+$('#waAuth').onclick=async()=>{ $('#waOut').innerHTML=''; $('#waSt').textContent='도장 받는 중… 기기 잠금해제를 해주세요.';
+  try{
+    const o=await post('/api/webauthn/auth/options',{deviceId:dev});
+    if(o.why){ $('#waSt').textContent='먼저 ①등록이 필요해요 ('+o.why+')'; return; }
+    const a=await navigator.credentials.get({publicKey:{
+      challenge:b2ab(o.challenge),
+      allowCredentials:(o.allowCredentials||[]).map(c=>({type:c.type, id:b2ab(c.id)})),
+      userVerification:o.userVerification, timeout:o.timeout }});
+    const r=await post('/api/webauthn/auth/verify',{deviceId:dev, response:{
+      authenticatorData:ab2b(a.response.authenticatorData), clientDataJSON:ab2b(a.response.clientDataJSON),
+      signature:ab2b(a.response.signature), credentialId:ab2b(a.rawId) }});
+    $('#waSt').textContent='도장 검증 끝.';
+    $('#waOut').innerHTML = r.ok
+      ? '<div class="verdict"><span class="ok">✔ 기기 도장 유효 — 이 기기의 하드웨어 열쇠가 서버 난수에 서명함</span></div><div class="chk note">서명확인 OK · 사용자확인(UV)='+(r.uv?'예':'아니오')+' · signCount='+r.signCount+(r.signCountReplay?' · ⚠복제의심':'')+' · aaguid='+(r.aaguid||'-')+'</div>'
+      : '<div class="verdict"><span class="bad">✖ 도장 실패 — '+r.why+'</span></div>';
+  }catch(e){ $('#waSt').textContent='도장 취소/실패: '+e.message; }
 };
 
 $('#btnSelf').onclick=async()=>{ $('#selfOut').textContent='실행 중…';

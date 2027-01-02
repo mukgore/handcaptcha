@@ -7,6 +7,7 @@ const cap = require('./capture_check.cjs');
 const prnu = require('./prnu_enroll.cjs');
 const attest = require('./attest.cjs');
 const vcam = require('./vcam_detect.cjs');
+const wa = require('./webauthn.cjs');
 const { runMatrix } = require('./selftest.cjs');
 
 const PORT = Number(process.env.PORT || 10000);
@@ -15,6 +16,9 @@ const STEPS = 10, STEP_MS = 550;                       // improved challenge ent
 const MOCK_KEY = 'staging-attest-demo-key';            // stands in for the platform hardware key
 const sessions = new Map();                             // sessionId -> { light }
 const enrolled = new Map();                             // deviceId  -> PRNU reference K
+const waCreds = new Map();                              // deviceId  -> stored passkey { credId, spki, signCount }
+const waChal = new Map();                               // deviceId  -> { challenge, kind }
+const rpOf = req => { const host = (req.headers['x-forwarded-host'] || req.headers.host || 'localhost'); return { rpId: host.split(':')[0], origin: (req.headers['x-forwarded-proto'] || (host.startsWith('localhost') ? 'http' : 'https')) + '://' + host, host }; };
 
 function lightSequence() {
     const out = [];
@@ -88,6 +92,44 @@ const server = http.createServer(async (req, res) => {
                 },
             });
         }
+        // --- WebAuthn passkey "device stamp" (real device binding, web-reachable) ---
+        if (req.method === 'POST' && u.pathname === '/api/webauthn/register/options') {
+            const b = await body(req); const dev = String(b.deviceId || 'dev'); const { rpId } = rpOf(req);
+            const challenge = wa.randomChallenge(); waChal.set(dev, { challenge, kind: 'reg' });
+            return send(res, 200, {
+                challenge, rp: { id: rpId, name: 'HandCaptcha Demo' },
+                user: { id: wa.bufToB64url(Buffer.from(dev)), name: dev, displayName: dev },
+                pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+                authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'preferred', residentKey: 'preferred' },
+                attestation: 'none', timeout: 60000,
+            });
+        }
+        if (req.method === 'POST' && u.pathname === '/api/webauthn/register/verify') {
+            const b = await body(req); const dev = String(b.deviceId || 'dev'); const ch = waChal.get(dev); const { rpId, origin } = rpOf(req);
+            if (!ch || ch.kind !== 'reg') return send(res, 400, { ok: false, why: 'no_challenge' });
+            waChal.delete(dev);
+            let r; try { r = wa.verifyRegistration(b.response || {}, { challenge: ch.challenge, origin, rpId }); }
+            catch (e) { return send(res, 400, { ok: false, why: 'parse_error', detail: String(e.message) }); }
+            if (r.ok) waCreds.set(dev, { credId: r.credId, spki: r.spki, signCount: r.signCount, alg: r.alg, uv: r.uv, aaguid: r.aaguid });
+            return send(res, 200, r);
+        }
+        if (req.method === 'POST' && u.pathname === '/api/webauthn/auth/options') {
+            const b = await body(req); const dev = String(b.deviceId || 'dev'); const cred = waCreds.get(dev);
+            if (!cred) return send(res, 400, { ok: false, why: 'not_registered' });
+            const challenge = wa.randomChallenge(); waChal.set(dev, { challenge, kind: 'auth' });
+            return send(res, 200, { challenge, allowCredentials: [{ type: 'public-key', id: cred.credId }], userVerification: 'preferred', timeout: 60000 });
+        }
+        if (req.method === 'POST' && u.pathname === '/api/webauthn/auth/verify') {
+            const b = await body(req); const dev = String(b.deviceId || 'dev'); const ch = waChal.get(dev); const cred = waCreds.get(dev); const { rpId, origin } = rpOf(req);
+            if (!ch || ch.kind !== 'auth') return send(res, 400, { ok: false, why: 'no_challenge' });
+            if (!cred) return send(res, 400, { ok: false, why: 'not_registered' });
+            waChal.delete(dev);
+            let r; try { r = wa.verifyAuthentication(b.response || {}, cred, { challenge: ch.challenge, origin, rpId }); }
+            catch (e) { return send(res, 400, { ok: false, why: 'parse_error', detail: String(e.message) }); }
+            if (r.ok && typeof r.signCount === 'number') { cred.signCount = r.signCount; waCreds.set(dev, cred); }
+            return send(res, 200, { ...r, aaguid: cred.aaguid });
+        }
+
         res.writeHead(404); res.end('not found');
     } catch (e) { send(res, 500, { error: String(e && e.message || e) }); }
 });
