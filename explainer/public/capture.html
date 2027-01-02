@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>만들어서 때려봤다 — 촬영 진위 검사 ③④⑤</title>
+<style>
+  :root{
+    --ink:#23202a; --muted:#6a616f; --line:#ece4ea; --bg:#faf6f8; --card:#ffffff;
+    --berry:#a8325a; --berry-soft:#f6e3ec; --berry-ink:#7e2645;
+    --green:#1f8a5b; --green-soft:#e6f5ed; --red:#c23a4a; --red-soft:#fbe8eb;
+    --amber:#a8731a; --amber-soft:#f7f0df;
+  }
+  *{box-sizing:border-box;} html{-webkit-text-size-adjust:100%;}
+  body{margin:0;background:var(--bg);color:var(--ink);line-height:1.75;
+    font-family:'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic','NanumGothic',system-ui,sans-serif;
+    font-size:17px;letter-spacing:-0.01em;}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px 80px;}
+  header.hero{background:linear-gradient(160deg,#6d2140,#a8325a);color:#fff;padding:52px 0 44px;}
+  header.hero .wrap{padding-bottom:0;}
+  .kicker{font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:#f0c6d5;margin:0 0 12px;}
+  h1{font-size:32px;line-height:1.3;margin:0 0 14px;font-weight:800;letter-spacing:-0.02em;}
+  .lede{font-size:17.5px;color:#f3dbe4;margin:0;max-width:650px;}
+  .meta{margin-top:22px;font-size:13.5px;color:#e3b6c6;}
+  h2{font-size:23px;font-weight:800;margin:46px 0 4px;letter-spacing:-0.02em;}
+  h2 .n{display:inline-block;min-width:1.9em;color:var(--berry);}
+  p{margin:14px 0;} ul{margin:14px 0;padding-left:22px;} li{margin:7px 0;} strong{font-weight:700;}
+  .key{border-left:5px solid var(--berry);background:var(--berry-soft);border-radius:10px;padding:13px 18px;margin:18px 0;font-weight:600;}
+  .key b{color:var(--berry-ink);}
+  .quote{border-left:3px dashed var(--berry);background:#fbf2f6;border-radius:8px;padding:10px 16px;margin:14px 0;color:#5f3348;font-size:15.5px;}
+  .chk{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:2px 22px 14px;margin:16px 0;box-shadow:0 1px 2px rgba(40,20,30,.05);}
+  .chk .head{display:flex;align-items:center;gap:12px;margin:16px 0 6px;}
+  .chk .num{flex:none;width:34px;height:34px;border-radius:50%;background:var(--berry);color:#fff;font-weight:800;font-size:18px;display:flex;align-items:center;justify-content:center;}
+  .chk .ttl{font-size:18px;font-weight:800;flex:1;letter-spacing:-0.01em;}
+  .chk .mini{font-size:14px;color:var(--berry-ink);font-weight:700;margin-top:10px;}
+  table.res{width:100%;border-collapse:collapse;margin:18px 0;font-size:15px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;}
+  table.res th,table.res td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--line);}
+  table.res th{background:var(--berry-soft);color:var(--berry-ink);font-size:13.5px;font-weight:800;}
+  table.res td.r{font-weight:800;white-space:nowrap;} .pass{color:var(--green);} .block{color:var(--red);}
+  table.res tr:last-child td{border-bottom:none;}
+  table.res tr.ceil td{background:#fbe8eb;}
+  .note{font-size:12.5px;color:var(--muted);}
+  footer{border-top:1px solid var(--line);margin-top:56px;padding-top:20px;color:var(--muted);font-size:13px;}
+  footer a{color:var(--berry);}
+  @media(max-width:560px){ h1{font-size:25px;} body{font-size:16px;} h2{font-size:20px;} .chk .ttl{font-size:16.5px;} table.res{font-size:13.5px;} table.res th,table.res td{padding:8px 8px;} }
+  @media print{
+    body{background:#fff;font-size:11.5pt;line-height:1.6;}
+    header.hero{background:#6d2140 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:34px 0;}
+    .key,.chk,.quote,.num,table.res th,table.res td,tr.ceil td{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    h2{margin-top:26px;page-break-after:avoid;} .chk,.key,.quote,table.res{page-break-inside:avoid;}
+    footer{page-break-inside:avoid;} .wrap{max-width:none;padding:0 14mm 14mm;}
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">HandCaptcha · 촬영 진위 검사 ③④⑤</p>
+    <h1>만들어서 때려봤다<br>— 진짜 카메라만 가진 흔적 찾기</h1>
+    <p class="lede">앞 글 ‘가짜 창문’에서 <em>소개만</em> 한 방법 ③④⑤를 진짜로 만들어 공격해 봤어요. 지어낸 가짜와 미리 녹화한 주입은 막혔고, 딱 하나만 뚫렸습니다. 그 구멍도 고쳤고요.</p>
+    <p class="meta">읽는 데 약 6분 · ‘가짜 창문’ 이야기의 구현·실험편</p>
+  </div>
+</header>
+<div class="wrap">
+
+  <h2><span class="n">0.</span>한 줄 요약</h2>
+  <div class="key">앞 글에서 <b>소개만</b> 했던 방법 ③④⑤를 <b>진짜로 만들어서</b> 공격해 봤어요. 결과: 위조(가짜로 지어낸 영상)와 미리 녹화한 주입 영상은 잘 막혔고, <b>딱 하나 — 지금 빛을 실시간으로 훔쳐보며 만드는 공격</b>만 통과했어요. 그 과정에서 발견한 구멍 하나도 고쳤습니다.</div>
+
+  <h2><span class="n">1.</span>뭘 만들었나 — “손바닥 조각만 보기”</h2>
+  <p>앞 글에서, 진짜 영상을 끼워 넣는 공격을 막으려면 서버가 <strong>영상을 조금은 봐야</strong> 한다고 했죠. 그런데 우리 원칙은 “서버는 영상 안 본다”(사생활)였어요.</p>
+  <p><strong>절충(⑤):</strong> 서버가 <strong>손바닥 피부의 아주 작은 네모 조각들</strong>만 봐요. 얼굴도, 배경도, 누구인지도 안 보여요. 딱 그 조각만으로 아래 검사들을 <strong>서버가 직접</strong> 합니다. (<strong>공격자가</strong> “검사 통과했어요”라고 <strong>숫자만 보내는</strong> 걸 안 믿으려고요.)</p>
+  <div class="key"><b>핵심 한 줄:</b> 얼굴 말고 ‘손바닥 피부 작은 조각’만 서버가 직접 봐서, 사생활은 지키고 진짜 검사는 한다.</div>
+
+  <h2><span class="n">2.</span>검사 3종 — 진짜 카메라만 가진 흔적</h2>
+
+  <div class="chk">
+    <div class="head"><span class="num">①</span><span class="ttl">자글자글한 노이즈가 있나?</span></div>
+    <p>진짜 카메라로 찍은 사진을 확 확대하면 <strong>자글자글한 작은 얼룩</strong>(노이즈)이 늘 보여요. TV가 신호 없을 때 <strong>지직거리는</strong> 것처럼요. 그런데 <strong>컴퓨터로 매끈하게 지어낸 가짜</strong>는 이게 <strong>없어요</strong>(너무 깨끗해요). → 너무 깨끗하면 가짜.</p>
+    <p class="mini">핵심: 진짜 카메라엔 자글자글 노이즈가 늘 있다. 너무 깨끗하면 지어낸 가짜다.</p>
+  </div>
+
+  <div class="chk">
+    <div class="head"><span class="num">②</span><span class="ttl">그 노이즈가 ‘늘 같은 자리’인가? (센서 지문)</span></div>
+    <p>더 똑똑한 공격자는 노이즈를 <strong>랜덤으로 뿌려서</strong> ①을 속이려 해요. 그런데 진짜 카메라의 노이즈엔 <strong>특별한 부분</strong>이 있어요. 카메라 부품은 <strong>만들 때 미세하게 달라서</strong>, <strong>늘 똑같은 자리에 똑같은 얼룩</strong>이 찍혀요(그 카메라만의 ‘지문’). 진짜는 매 <strong>장면(프레임)</strong>마다 그 지문이 <strong>고정</strong>돼 있고, <strong>랜덤으로 뿌린 가짜 노이즈는 매번 자리가 바뀌어요.</strong> → 노이즈가 ‘늘 같은 자리’가 아니면 가짜.</p>
+    <div class="quote">비유: 진짜 카메라는 렌즈에 <strong>늘 같은 자리에 있는 작은 먼지</strong>가 있어서 모든 사진 같은 곳에 점이 찍히는 것과 비슷해요. 가짜는 점이 매번 딴 데 찍혀요.</div>
+    <p class="mini">핵심: 진짜 카메라는 ‘늘 같은 자리’의 고정 얼룩(지문)이 있다. 매번 자리가 바뀌면 지어낸 노이즈다.</p>
+  </div>
+
+  <div class="chk">
+    <div class="head"><span class="num">③</span><span class="ttl">지금 비춘 빛이 반사되나? <span style="font-size:13px;color:var(--muted);font-weight:700;">(주입 잡는 핵심)</span></span></div>
+    <p>앞 글의 그 검사예요. 화면으로 <strong>무작위 색 빛</strong>을 비추고, 손 조각 색이 그 빛을 <strong>실시간으로</strong> 따라 변하는지 <strong>서버가 직접</strong> 봐요. <strong>미리 녹화한 영상</strong>은 ‘지금’ 무슨 색일지 몰라서 못 따라와요. → 주입 영상 탈락.</p>
+    <p class="mini">핵심: 지금 비춘 무작위 빛을 서버가 직접 확인한다. 미리 녹화한 영상은 ‘지금 색’을 모른다.</p>
+  </div>
+  <p class="note">* 이 셋 말고 보조로, 알려진 가상 카메라 이름·흔적도 찾아 걸러요. 숨기면 피하니 보조용.</p>
+
+  <h2><span class="n">3.</span>때려본 결과 <span style="font-size:15px;color:var(--muted);font-weight:600;">(각 60번씩)</span></h2>
+  <p class="sub">공격을 5가지로 나눠서(점점 세지는 순서) 검사에 돌렸어요.</p>
+  <table class="res">
+    <tr><th>공격</th><th>통과</th><th>막은 검사</th></tr>
+    <tr><td>정상 (진짜 사람)</td><td class="r pass">60/60</td><td>— (억울하게 막힌 사람 거의 없음)</td></tr>
+    <tr><td>위조-매끈 (깨끗하게 지어냄)</td><td class="r block">0/60</td><td>검사① — 노이즈가 없음</td></tr>
+    <tr><td>위조-랜덤노이즈 (노이즈 뿌려 ① 피함)</td><td class="r block">0/60</td><td>검사② — 지문이 ‘늘 같은 자리’ 아님</td></tr>
+    <tr><td>주입 (진짜지만 미리 녹화한 영상)</td><td class="r block">0~5/60<br><span class="note">가끔 운으로 통과 (약 8%)</span></td><td>검사③ — 지금 빛을 못 따라옴</td></tr>
+    <tr class="ceil"><td>실시간 훔쳐보기 (지금 빛을 훔쳐보며 실시간 제작)</td><td class="r pass">60/60</td><td>← 여기만 뚫림</td></tr>
+  </table>
+  <div class="key"><b>핵심 한 줄:</b> 지어낸 가짜(매끈·랜덤)와 미리 녹화한 주입은 다 막혔고, <b>‘지금 빛을 실시간으로 훔쳐보며 만드는’ 공격</b>만 통과했다.</div>
+
+  <h2><span class="n">4.</span>고친 것 — 빛 신호를 길고 다양하게</h2>
+  <p>실험에서 <strong>작은 구멍</strong>을 찾았어요. 빛 신호가 <strong>짧으면</strong>(예: 색 6번, 4가지 색), 미리 녹화한 주입 영상의 빛이 <strong>우연히</strong> 지금 신호랑 비슷해질 확률이 생겨요. 그래서 주입이 <strong>60번 중 0~5번(약 8%)</strong>은 운으로 통과했어요.</p>
+  <p><strong>대책:</strong> 빛 신호를 <strong>더 길고 더 여러 색</strong>으로(예: 12번, 6가지 색) 바꿨어요. <strong>비밀번호를 길게 하면 우연히 맞출 확률이 뚝 떨어지듯이</strong>요. → 주입 통과가 <strong>약 8% → 1~2%</strong>로 떨어졌고, <strong>정상 사용자는 그대로 60/60</strong>이었어요. (대신 검사 시간이 몇 초 늘어나는 게 비용이에요.)</p>
+  <div class="key"><b>핵심 한 줄:</b> 빛 신호를 길고 다양하게 하니(긴 비밀번호처럼), 주입이 우연히 통과할 확률이 약 8%→1~2%로 줄었다.</div>
+
+  <h2><span class="n">5.</span>아직 못 막는 것 (천장)</h2>
+  <ul>
+    <li><strong>‘실시간 훔쳐보기’ 공격</strong>은 여전히 통과해요. 지금 화면 빛을 <strong>실시간으로 훔쳐보며</strong> 올바른 반사를 만들고, 센서 지문까지 진짜처럼 심으면, 서버가 보는 조각만으론 진짜랑 똑같아 보여요.</li>
+    <li>이걸 막으려면 더 근본적인 <strong>‘진짜 기기·진짜 카메라 도장’</strong>(앞 글 ④, 앱에서 잘 됨)이 필요해요. 빛·노이즈·지문 검사는 <strong>공격 비용을 크게 올리는</strong> 역할이고, 마지막 뿌리는 도장이 잠가요.</li>
+    <li>이번 실험은 <strong>컴퓨터로 만든 연습용 데이터</strong>로 한 거라, 진짜로 쓰기 전엔 <strong>실제 웹캠으로 합격 기준 숫자(진짜와 가짜를 가르는 선)를 다시 맞춰야</strong> 해요(특히 어두운 곳·싼 카메라).</li>
+  </ul>
+  <div class="key" style="border-left-color:var(--amber);background:var(--amber-soft);">
+    <b style="color:var(--amber);">전체 핵심 한 줄:</b> 손바닥 조각만 보고 <b>①노이즈·②지문·③실시간 빛</b>을 서버가 직접 확인하니, 지어낸 가짜와 미리 녹화한 주입은 막혔다. <b>‘지금 빛을 실시간으로 훔쳐보는’</b> 최상위 공격만 남았고, 그건 <b>‘진짜 카메라 도장’</b>으로 잠가야 한다.
+  </div>
+
+  <footer>
+    👈 앞 이야기: <a href="index.html">공격과 방어</a> · <a href="passive.html">수동 검사</a> · <a href="liveness.html">‘멈춰!’ 능동 검사</a> · <a href="injection.html">가상 카메라 주입 대응</a><br>
+    촬영 진위 검사(③④⑤) 구현·실험 설명 자료 · 교육·설명 목적
+  </footer>
+</div>
+</body>
+</html>

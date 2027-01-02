@@ -8,8 +8,9 @@
 - `public/passive.html` — 후속편: 수동 검사를 최대한 보완(‘자로 그은 선은 가짜’ 미세움직임 바닥) + 공격 실험 설명 페이지.
 - `public/liveness.html` — 후속편: 라이브니스 보완(‘무궁화 꽃이 피었습니다’ 멈춤 검사) 설명 페이지.
 - `public/injection.html` — 후속편: 가상 카메라 주입(‘가짜 창문’) 대응 조사 설명 페이지.
+- `public/capture.html` — 후속편: 촬영 진위 검사(③④⑤) 구현·주입 공격 실험(‘만들어서 때려봤다’) 설명 페이지.
 - `public/figures/` — 그림(개요도, 입력 영상, 블라인드, 손 모델, 화면 등).
-- `public/handcaptcha_easy_explain.pdf` / `public/handcaptcha_passive_explain.pdf` / `public/handcaptcha_liveness_explain.pdf` / `public/handcaptcha_injection_explain.pdf` — 네 설명의 인쇄용 PDF(Chromium `print`로 렌더).
+- `public/handcaptcha_easy_explain.pdf` / `public/handcaptcha_passive_explain.pdf` / `public/handcaptcha_liveness_explain.pdf` / `public/handcaptcha_injection_explain.pdf` / `public/handcaptcha_capture_explain.pdf` — 다섯 설명의 인쇄용 PDF(Chromium `print`로 렌더).
 - `serve.cjs` — 의존성 없는 정적 파일 서버. `PORT`(기본 10000)에서 `public/`을 서빙.
 
 ## 로컬 실행
