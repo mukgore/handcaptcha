@@ -52,24 +52,35 @@ const server = http.createServer(async (req, res) => {
             if (!sess) return send(res, 404, { error: 'unknown_session' });
             sessions.delete(b.sessionId);
             const frames = Array.isArray(b.frames) ? b.frames : [];
-            // L0 content (ENFORCE): sensor-noise + PRNU-consistency + server-side live-light
+            const strict = u.searchParams.get('strict') === '1';   // ?strict=1 gates every layer (demo)
+            // WEB-ENFORCEABLE content: server-side live-light reflection + sensor-noise
+            // presence + within-capture noise consistency. These hold up on real webcams
+            // and catch injection/fabrication, so they are the real verdict on web.
             const content = cap.evaluate(frames, sess.light);
-            // L1 camera enrolment (ENFORCE when enrolled; else advisory with note)
+            // APP-GRADE layers -> ADVISORY on plain web (measured, shown, not gating),
+            // because they are unreliable or impossible from a small screen-lit web patch:
+            //  - PRNU camera enrolment: a 16x16 screen-lit skin patch carries no usable
+            //    sensor PRNU; needs controlled/high-res capture (an app).
+            //  - virtual-camera name/enumeration: client-reported and trivially spoofable;
+            //    hard-blocking it only false-rejects honest users.
+            //  - platform attestation: no such token exists in a plain browser.
             const K = b.deviceId && enrolled.get(b.deviceId);
-            const prnuRes = K ? prnu.verify(frames, K, 0) : { ok: true, pce: null, why: null, note: 'not_enrolled_advisory' };
-            // item 3 virtual-camera (ENFORCE name/enumeration)
+            const prnuRes = K ? prnu.verify(frames, K, 0) : { ok: true, pce: null, why: null, note: 'not_enrolled' };
             const vc = vcam.enumerationSuspicious(b.devices || (b.camera ? [{ kind: 'videoinput', label: b.camera, groupId: 'g', deviceId: 'd' }] : []));
-            // L2 attestation (ENFORCE when a token is present; on plain web none exists -> advisory + web-limit note)
             const att = b.attest ? attest.verify(b.attest, attest.hmacVerifier(MOCK_KEY))
-                                 : { ok: true, why: null, note: 'web_no_platform_attestation_advisory' };
-            const passed = content.ok && prnuRes.ok && !vc.suspicious && att.ok;
-            const reason = !content.ok ? content.why : !prnuRes.ok ? prnuRes.why : vc.suspicious ? 'virtual_camera' : !att.ok ? att.why : null;
+                                 : { ok: true, why: null, note: 'web_no_platform_attestation' };
+            const passed = strict ? (content.ok && prnuRes.ok && !vc.suspicious && att.ok) : content.ok;
+            const reason = !content.ok ? content.why
+                         : strict ? (!prnuRes.ok ? prnuRes.why : vc.suspicious ? 'virtual_camera' : !att.ok ? att.why : null)
+                         : null;
             return send(res, 200, {
-                passed, reason,
+                passed, reason, strict, cameraLabel: String(b.camera || '').slice(0, 120),
                 checks: {
-                    content: { ok: content.ok, noiseOk: content.noiseOk, prnuOk: content.prnuOk, lightOk: content.lightOk,
+                    content: { ok: content.ok, enforced: true, noiseOk: content.noiseOk, prnuOk: content.prnuOk, lightOk: content.lightOk,
                                noiseRms: content.noiseRms, prnuCorr: content.prnuCorr, lightR: content.lightR, why: content.why },
-                    cameraEnrol: prnuRes, virtualCam: vc, attestation: att,
+                    cameraEnrol: { ...prnuRes, enforced: strict },
+                    virtualCam: { ...vc, enforced: strict },
+                    attestation: { ...att, enforced: strict },
                 },
             });
         }

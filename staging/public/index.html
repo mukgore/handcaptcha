@@ -27,7 +27,7 @@
 <div id="flash" class="flash"></div>
 <div class="wrap">
   <h1>촬영 진위 검사 — enforce 스테이징 데모</h1>
-  <p class="sub">새 방어 모듈(① 실시간 빛 반사 · ④ 센서노이즈/PRNU · ③ 가상캠 · ④ 증명)을 <b>차단(enforce)</b> 모드로 통합한 데모입니다. 라이브 캡차와 분리된 서비스예요. 임계값은 합성 데이터 기준이라 실제 웹캠에선 오거부가 날 수 있어요(재보정 대상).</p>
+  <p class="sub">새 방어 모듈을 통합한 데모(라이브 캡차와 분리). 실제 웹캠 재보정 결과, <b>웹에서 신뢰 가능한 ① 실시간 빛 반사 · ④ 센서노이즈만 판정(enforce)</b>합니다. PRNU 카메라등록·가상캠 이름·기기증명은 작은 화면빛 패치론 불안정/스푸핑 가능이라 <b>참고(advisory)</b>로 두고, 앱에서 enforce합니다. (합성 3층 설계·효과는 위 자가검증 표.)</p>
 
   <div class="card">
     <b>A. 서버 자가검증</b> <span class="note">(웹캠 없이 바로 확인 — 합성 공격 매트릭스)</span>
@@ -102,14 +102,18 @@ $('#btnVerify').onclick=async()=>{ $('#verdict').textContent=''; $('#checks').in
   $('#st').textContent='검증 끝.';
   $('#verdict').innerHTML = r.passed ? '<span class="ok">\u2714 통과 (진짜 촬영으로 판정)</span>' : ('<span class="bad">\u2716 막힘 — '+r.reason+'</span>');
   const c=r.checks;
-  const line=(n,o,extra)=>'<div class="chk"><b>'+n+'</b> '+(o?'<span class="pass">OK</span>':'<span class="block">차단</span>')+' <span class="note">'+(extra||'')+'</span></div>';
+  // enforced rows: OK/차단 결정. advisory rows: 참고(판정에 반영 안 함).
+  const enf=(n,o,extra)=>'<div class="chk"><b>'+n+'</b> '+(o?'<span class="pass">OK</span>':'<span class="block">차단</span>')+' <span class="note">'+(extra||'')+'</span></div>';
+  const adv=(n,o,extra)=>'<div class="chk"><b>'+n+'</b> <span class="note">참고('+(o?'정상':'의심')+') — '+(extra||'')+'</span></div>';
   $('#checks').innerHTML =
-    line('① 실시간 빛 반사', c.content.lightOk, 'lightR='+c.content.lightR) +
-    line('④ 센서노이즈 존재', c.content.noiseOk, 'rms='+c.content.noiseRms) +
-    line('④ 센서노이즈 일관(PRNU)', c.content.prnuOk, 'corr='+c.content.prnuCorr) +
-    line('④ 카메라 등록대조', c.cameraEnrol.ok, c.cameraEnrol.note?'advisory: 등록 안 됨':('pce='+c.cameraEnrol.pce)) +
-    line('③ 가상카메라', !c.virtualCam.suspicious, (c.virtualCam.reasons||[]).join(',')) +
-    line('④ 기기 증명', c.attestation.ok, c.attestation.note?'advisory: 웹은 플랫폼 증명 없음(앱에서 enforce)':'');
+    '<div class="note" style="margin:4px 0 2px">웹 enforce(판정):</div>' +
+    enf('① 실시간 빛 반사', c.content.lightOk, 'lightR='+c.content.lightR) +
+    enf('④ 센서노이즈 존재', c.content.noiseOk, 'rms='+c.content.noiseRms) +
+    enf('④ 노이즈 일관도', c.content.prnuOk, 'corr='+c.content.prnuCorr) +
+    '<div class="note" style="margin:8px 0 2px">앱급 신호(웹은 참고만 — 앱에서 enforce):</div>' +
+    adv('④ 카메라 등록대조(PRNU)', c.cameraEnrol.ok, c.cameraEnrol.note?'등록 안 됨':('pce='+c.cameraEnrol.pce+' — 웹 작은 패치론 불안정')) +
+    adv('③ 가상카메라', !c.virtualCam.suspicious, '['+(c.virtualCam.reasons||[]).join(',')+'] label="'+(r.cameraLabel||'')+'"') +
+    adv('④ 기기 증명', c.attestation.ok, '웹은 플랫폼 증명 토큰 없음');
 };
 
 $('#btnSelf').onclick=async()=>{ $('#selfOut').textContent='실행 중…';
