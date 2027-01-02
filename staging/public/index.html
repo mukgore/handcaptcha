@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HandCaptcha 촬영 진위 검사 — enforce 스테이징 데모</title>
+<style>
+  :root{--ink:#1b2330;--muted:#5a6676;--line:#e2e8ee;--bg:#f5f8f8;--card:#fff;--teal:#0f766e;--teal-soft:#d9efec;--green:#188a5a;--red:#c23a4a;--amber:#a8731a;}
+  *{box-sizing:border-box;} body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Sans KR',system-ui,sans-serif;line-height:1.6;}
+  .wrap{max-width:720px;margin:0 auto;padding:22px 18px 70px;}
+  h1{font-size:22px;margin:6px 0 4px;} .sub{color:var(--muted);font-size:14px;margin:0 0 16px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0;}
+  video{width:100%;max-width:320px;border-radius:10px;background:#000;transform:scaleX(-1);}
+  button{font:inherit;font-weight:700;border:0;border-radius:9px;padding:10px 16px;margin:6px 8px 6px 0;cursor:pointer;background:var(--teal);color:#fff;}
+  button.sec{background:#eef1f4;color:var(--ink);} button:disabled{opacity:.5;cursor:default;}
+  .status{font-size:14px;color:var(--muted);margin:8px 0;}
+  .verdict{font-size:20px;font-weight:800;margin:8px 0;} .ok{color:var(--green);} .bad{color:var(--red);}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:8px;}
+  th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;} th{background:var(--teal-soft);color:#0b5a53;font-size:12.5px;}
+  .pass{color:var(--green);font-weight:700;} .block{color:var(--red);font-weight:700;}
+  .chk{font-size:13px;margin:3px 0;} .chk b{display:inline-block;min-width:150px;}
+  .note{font-size:12px;color:var(--muted);} code{background:#eef1f4;padding:1px 5px;border-radius:4px;font-size:12px;}
+  .flash{position:fixed;inset:0;z-index:9999;display:none;} .flash.on{display:block;}
+</style>
+</head>
+<body>
+<div id="flash" class="flash"></div>
+<div class="wrap">
+  <h1>촬영 진위 검사 — enforce 스테이징 데모</h1>
+  <p class="sub">새 방어 모듈(① 실시간 빛 반사 · ④ 센서노이즈/PRNU · ③ 가상캠 · ④ 증명)을 <b>차단(enforce)</b> 모드로 통합한 데모입니다. 라이브 캡차와 분리된 서비스예요. 임계값은 합성 데이터 기준이라 실제 웹캠에선 오거부가 날 수 있어요(재보정 대상).</p>
+
+  <div class="card">
+    <b>A. 서버 자가검증</b> <span class="note">(웹캠 없이 바로 확인 — 합성 공격 매트릭스)</span>
+    <div><button class="sec" id="btnSelf">자가검증 실행</button></div>
+    <div id="selfOut"></div>
+  </div>
+
+  <div class="card">
+    <b>B. 실제 웹캠 데모</b> <span class="note">(밝은 화면 빛이 손에 닿게, 어둑한 방 권장)</span>
+    <div style="margin:10px 0"><video id="v" autoplay muted playsinline></video></div>
+    <div>
+      <button id="btnCam" class="sec">① 카메라 켜기</button>
+      <button id="btnEnroll" disabled>② 카메라 등록(PRNU)</button>
+      <button id="btnVerify" disabled>③ 검증(빛 챌린지)</button>
+    </div>
+    <div class="status" id="st">카메라를 켜고, 손바닥을 네모 칸에 대세요.</div>
+    <div class="verdict" id="verdict"></div>
+    <div id="checks"></div>
+  </div>
+  <p class="note">이 데모는 ④ 근본(PRNU 등록 + 기기 증명)까지 서버측 로직을 enforce로 실행합니다. 웹은 플랫폼 증명 토큰이 없어 ④ 증명 층은 advisory로 표시됩니다(앱에서 enforce 가능). 설명 자료(공격·방어 → 수동 → 멈춰 → 가짜 창문 → 만들어서 때려봤다)와 같은 연구.</p>
+</div>
+<script>
+const G=16, CAP_MS=80;
+const $=s=>document.querySelector(s);
+const dev = localStorage.getItem('hcdev') || (()=>{const d='dev-'+Math.random().toString(16).slice(2,10);localStorage.setItem('hcdev',d);return d;})();
+let stream=null;
+const v=$('#v'), cv=document.createElement('canvas'); cv.width=G; cv.height=G; const cx=cv.getContext('2d',{willReadFrequently:true});
+
+function grabPatch(){
+  const w=v.videoWidth, h=v.videoHeight; if(!w) return null;
+  const s=Math.floor(Math.min(w,h)*0.26), sx=Math.floor((w-s)/2), sy=Math.floor((h-s)/2);
+  cx.drawImage(v, sx,sy,s,s, 0,0,G,G);
+  const d=cx.getImageData(0,0,G,G).data, rgb=new Array(G*G*3);
+  for(let i=0;i<G*G;i++){ rgb[i*3]=d[i*4]/255; rgb[i*3+1]=d[i*4+1]/255; rgb[i*3+2]=d[i*4+2]/255; }
+  return {g:G, rgb};
+}
+function captureFor(ms, withTime){ return new Promise(resolve=>{
+  const out=[], t0=performance.now();
+  (function loop(){ const t=performance.now()-t0; const p=grabPatch(); if(p) out.push(withTime?{t, patches:[p]}:{patches:[p]});
+    if(t<ms) setTimeout(loop, CAP_MS); else resolve(out); })();
+});}
+async function post(url, obj){ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}); return r.json(); }
+
+$('#btnCam').onclick=async()=>{ try{
+  stream=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480},audio:false});
+  v.srcObject=stream; $('#btnEnroll').disabled=false; $('#btnVerify').disabled=false;
+  $('#st').textContent='카메라 켜짐. 손바닥을 화면 중앙(네모)에 대고 ②등록 → ③검증 순서로.';
+}catch(e){ $('#st').textContent='카메라를 열 수 없어요: '+e.message; } };
+
+$('#btnEnroll').onclick=async()=>{ $('#st').textContent='등록 중… 손바닥을 가만히 대고 계세요 (약 3초)';
+  $('#flash').style.background='#ffffff'; $('#flash').classList.add('on');
+  const frames=await captureFor(3000,false); $('#flash').classList.remove('on');
+  const r=await post('/api/enroll',{deviceId:dev, frames});
+  $('#st').textContent = r.ok ? ('등록 완료 ('+r.enrolledFrames+' 장). 이제 ③검증을 누르세요.') : ('등록 실패: '+JSON.stringify(r));
+};
+
+$('#btnVerify').onclick=async()=>{ $('#verdict').textContent=''; $('#checks').innerHTML='';
+  const ch=await post('/api/challenge',{deviceId:dev}); const L=ch.light;
+  $('#st').textContent='검증 중… 화면 빛을 손에 반사시키세요 (약 '+(L.colors.length*L.stepMs/1000).toFixed(1)+'초)';
+  const fl=$('#flash'); fl.classList.add('on');
+  const t0=performance.now(); const frames=[];
+  await new Promise(resolve=>{
+    (function loop(){ const t=performance.now()-t0; const step=Math.floor(t/L.stepMs);
+      if(step>=L.colors.length){ fl.classList.remove('on'); return resolve(); }
+      const c=L.colors[step]; fl.style.background='rgb('+c[0]+','+c[1]+','+c[2]+')';
+      const p=grabPatch(); if(p) frames.push({t, patches:[p]});
+      setTimeout(loop, CAP_MS); })();
+  });
+  const label=(stream&&stream.getVideoTracks()[0]&&stream.getVideoTracks()[0].label)||'';
+  let devices=[]; try{ devices=(await navigator.mediaDevices.enumerateDevices()).map(d=>({kind:d.kind,deviceId:d.deviceId,groupId:d.groupId,label:d.label})); }catch(e){}
+  const r=await post('/api/verify',{sessionId:ch.sessionId, deviceId:dev, frames, camera:label, devices});
+  $('#st').textContent='검증 끝.';
+  $('#verdict').innerHTML = r.passed ? '<span class="ok">\u2714 통과 (진짜 촬영으로 판정)</span>' : ('<span class="bad">\u2716 막힘 — '+r.reason+'</span>');
+  const c=r.checks;
+  const line=(n,o,extra)=>'<div class="chk"><b>'+n+'</b> '+(o?'<span class="pass">OK</span>':'<span class="block">차단</span>')+' <span class="note">'+(extra||'')+'</span></div>';
+  $('#checks').innerHTML =
+    line('① 실시간 빛 반사', c.content.lightOk, 'lightR='+c.content.lightR) +
+    line('④ 센서노이즈 존재', c.content.noiseOk, 'rms='+c.content.noiseRms) +
+    line('④ 센서노이즈 일관(PRNU)', c.content.prnuOk, 'corr='+c.content.prnuCorr) +
+    line('④ 카메라 등록대조', c.cameraEnrol.ok, c.cameraEnrol.note?'advisory: 등록 안 됨':('pce='+c.cameraEnrol.pce)) +
+    line('③ 가상카메라', !c.virtualCam.suspicious, (c.virtualCam.reasons||[]).join(',')) +
+    line('④ 기기 증명', c.attestation.ok, c.attestation.note?'advisory: 웹은 플랫폼 증명 없음(앱에서 enforce)':'');
+};
+
+$('#btnSelf').onclick=async()=>{ $('#selfOut').textContent='실행 중…';
+  const r=await (await fetch('/api/selftest?n=40')).json();
+  let h='<div class="note" style="margin:6px 0">챌린지 '+r.challenge+' · 임계 noise≥'+r.thresholds.noise+' prnu≥'+r.thresholds.prnu+' light≥'+r.thresholds.light+' · 각 '+r.N+'회</div>';
+  h+='<table><tr><th>공격</th><th>L0 내용</th><th>L1 +PRNU등록</th><th>L2 +증명</th></tr>';
+  const cell=x=>{const a=x.split('/')[0],b=x.split('/')[1];return (a==='0')?'<span class="block">'+x+'</span>':(a===b)?'<span class="pass">'+x+'</span>':x;};
+  for(const row of r.rows) h+='<tr><td>'+row.attack+'</td><td>'+cell(row.L0)+'</td><td>'+cell(row.L1)+'</td><td>'+cell(row.L2)+'</td></tr>';
+  h+='</table>';
+  $('#selfOut').innerHTML=h;
+};
+</script>
+</body>
+</html>
