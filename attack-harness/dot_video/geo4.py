@@ -2,9 +2,12 @@
   1. adv2.py (dots) or a colour test (plain video) gives the visible part of the hand and the occluders;
   2. a generic 5-finger hand (place, size, tilt, finger angle and length) is fitted to the visible part, never trusting the circle's position;
   3. each finger's fold is traced through time (Viterbi); hidden or black moments follow their neighbours.
+Pose replies are used as an oracle: refused final poses are varied and retried.
 python3 geo4.py BASE SESSIONS OUT.jsonl [PARALLEL] [MODE]
-MODE lag | natural (tilting palm + shared tremor) | trick (shared drift + only joint 1 wobbles: it counts in hand_check.cjs, not in motion_gate.cjs)
-env WARM: solutions computed beforehand by solve_paths.py (same solver, saves waiting)"""
+MODE lag | natural (tilting palm + shared tremor)
+     trick  (shared drift + only joint 1 wobbles; joint 1 counts in hand_check.cjs but not in motion_gate.cjs -- closed by the 2027-01-02 fix)
+     trickp (adapts to that fix: wobble palm-frame points PJ with amplitude PAMP; caught by the spread guard or, if spread out, by the motion gate)
+env WARM: solutions precomputed by solve_paths.py (same solver, saves waiting); PJ, PAMP for trickp; TREM for natural"""
 import sys,json,time,base64,hashlib,threading,tempfile,os,random
 import numpy as np,cv2,requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -24,7 +27,7 @@ FG=np.linspace(0,1,61);EXT=np.array([[np.dot(finger(i,f,1)[-1]-MCP[i],[-np.sin(D
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from decode import frames_of,paint
 import adv
-TREM=float(os.environ.get('TREM',1))
+TREM=float(os.environ.get('TREM',1));PJ=[int(x) for x in os.environ.get('PJ','0').split(',')];PAMP=float(os.environ.get('PAMP',.16))
 class Seg(list):pass
 GY,GX=np.mgrid[4:480:8,4:480:8]
 def features(mp4):               # blind decoder output on a 6 px grid: x, y, hand?, occluded?, (circle centre, radius, forearm direction)
@@ -176,12 +179,16 @@ def session(no):
     rng=np.random.default_rng();h=requests.Session();post=lambda p,b:h.post(BASE+p,json=b,timeout=30)
     c=post('/api/challenge',{'hand':'left' if rng.random()<.5 else 'right','source':'attack_visible'}).json()
     if 'current' not in c:return{'error':c}
-    sid,cur,k,hand=c['sessionId'],c['current'],0,Hand();lag=rng.uniform(.2,.5) if MODE not in('geo','trick') else 0
+    sid,cur,k,hand=c['sessionId'],c['current'],0,Hand();lag=rng.uniform(.2,.5) if MODE not in('geo','trick','trickp') else 0
     kept=[];ph=rng.uniform(0,6.3,(4,3));sp=rng.uniform(.5,5,(4,3))*np.array([.3,.7,2.2]);born=time.time()
     def alive(q,t):              # q: 21 points at wall time t
-        q=q+rng.normal(0,noise*(.35 if MODE in('natural','trick') else 1),(21,2))
+        q=q+rng.normal(0,noise*(.35 if MODE in('natural','trick','trickp') else 1),(21,2))
         if MODE=='trick':        # public code: joint 1 counts for the 'palm bends' check but not for the motion score; a common drift moves joints together
             w=(np.sin(sp*(t-born)+ph)*np.array([.6,.3,.1])).sum(1);q=q+.024*w[:2];u=np.hypot(*(q[9]-q[0]));q[1]+=u*.16*np.sin(1.7*(t-born)+ph[0,:2]);return q
+        if MODE=='trickp':       # adapts to a palm-check on [0,5,9,13,17]: wobble one of those points, amplitude PAMP, plus a shared drift
+            w=(np.sin(sp*(t-born)+ph)*np.array([.6,.3,.1])).sum(1);q=q+.024*w[:2];u=np.hypot(*(q[9]-q[0]))
+            for j in PJ:q[j]+=u*PAMP*np.sin(1.7*(t-born)+ph[j%4,:2])
+            return q
         if MODE!='natural':return q
         w=TREM*(np.sin(sp*(t-born)+ph)*np.array([.6,.3,.1])).sum(1);c=q[[0,5,9,13,17]].mean(0);d=q-c;z=np.abs(d).max()
         d=d*(1+.10*w[0]*np.array([1,0])+.10*w[1]*np.array([0,1]))+.09*w[2]*d[:,::-1];d=d/(1+.22*(w[3]*d[:,:1]+w[0]*d[:,1:])/z)

@@ -380,7 +380,7 @@ async function handleSubmit(req, res) {
     const scores = { dtw_angle: s.sDA, accel: s.sAc, angle: s.sA, captcha: s.captcha, meetsSubmetricFloor: s.meetsSubmetricFloor };
     // One line per finished attempt for the operator (Render logs). No coordinates, no address.
     console.log('[verdict] ' + JSON.stringify({ passed, reason, source: session.source, clips: [...new Set(session.keyframes.map(k => k.clipId))],
-        score: round(s.captcha), r: round(motion.r), gain: round(motion.gain), margin: round(motion.margin), best: round(motion.best), palm: round(hand.palm), joint: round(hand.joint), detection: round(s.dR),
+        score: round(s.captcha), r: round(motion.r), gain: round(motion.gain), margin: round(motion.margin), best: round(motion.best), palm: round(hand.palm), joint: round(hand.joint), spread: round(hand.spread), detection: round(s.dR),
         camera: { pairs: camera.pairs, same: round(camera.sameShare), lightR: round(camera.light?.r), lightStrength: round(camera.light?.strength) },
         seconds: Math.round((Date.now() - session.stageStartedAt[0])/1000) }));
     const result = { passed, ...(passed ? {} : { reason: 'not_verified' }) };
