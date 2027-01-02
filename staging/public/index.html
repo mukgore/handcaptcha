@@ -112,7 +112,7 @@ $('#btnVerify').onclick=async()=>{ $('#verdict').textContent=''; $('#checks').in
     enf('④ 노이즈 일관도', c.content.prnuOk, 'corr='+c.content.prnuCorr) +
     '<div class="note" style="margin:8px 0 2px">앱급 신호(웹은 참고만 — 앱에서 enforce):</div>' +
     adv('④ 카메라 등록대조(PRNU)', c.cameraEnrol.ok, c.cameraEnrol.note?'등록 안 됨':('pce='+c.cameraEnrol.pce+' — 웹 작은 패치론 불안정')) +
-    adv('③ 가상카메라', !c.virtualCam.suspicious, '['+(c.virtualCam.reasons||[]).join(',')+'] label="'+(r.cameraLabel||'')+'"') +
+    adv('③ 가상카메라', !c.virtualCam.suspicious, (c.virtualCam.activeVirtual?'활성 카메라가 가상캠':(c.virtualCam.otherVirtualPresent?'활성 카메라는 정상 · 기기목록에 가상캠 존재(예: OBS)':'정상'))+' · label="'+(r.cameraLabel||'')+'"') +
     adv('④ 기기 증명', c.attestation.ok, '웹은 플랫폼 증명 토큰 없음');
 };
 

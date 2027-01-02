@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>진짜 웹캠으로 해봤다 — 연습용 숫자 다시 맞추기</title>
+<style>
+  :root{
+    --ink:#1e2430; --muted:#5f6675; --line:#e3e7f0; --bg:#f5f7fc; --card:#ffffff;
+    --blue:#2f54c8; --blue-soft:#e4ebfb; --blue-ink:#22408f;
+    --green:#1f8a5b; --green-soft:#e6f5ed; --red:#c23a4a; --red-soft:#fbe8eb;
+    --amber:#a8731a; --amber-soft:#f7f0df;
+  }
+  *{box-sizing:border-box;} html{-webkit-text-size-adjust:100%;}
+  body{margin:0;background:var(--bg);color:var(--ink);line-height:1.75;
+    font-family:'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic','NanumGothic',system-ui,sans-serif;
+    font-size:17px;letter-spacing:-0.01em;}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px 80px;}
+  header.hero{background:linear-gradient(160deg,#1f3a8c,#2f54c8);color:#fff;padding:52px 0 44px;}
+  header.hero .wrap{padding-bottom:0;}
+  .kicker{font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:#bcd0f6;margin:0 0 12px;}
+  h1{font-size:32px;line-height:1.3;margin:0 0 14px;font-weight:800;letter-spacing:-0.02em;}
+  .lede{font-size:17.5px;color:#dbe6fb;margin:0;max-width:650px;}
+  .meta{margin-top:22px;font-size:13.5px;color:#aac2f0;}
+  h2{font-size:23px;font-weight:800;margin:46px 0 4px;letter-spacing:-0.02em;}
+  h2 .n{display:inline-block;min-width:1.9em;color:var(--blue);}
+  p{margin:14px 0;} ul{margin:14px 0;padding-left:22px;} li{margin:7px 0;} strong{font-weight:700;}
+  .sub{color:var(--muted);margin-top:2px;}
+  .key{border-left:5px solid var(--blue);background:var(--blue-soft);border-radius:10px;padding:13px 18px;margin:18px 0;font-weight:600;}
+  .key b{color:var(--blue-ink);}
+  .quote{border-left:3px dashed var(--blue);background:#eef2fc;border-radius:8px;padding:10px 16px;margin:14px 0;color:#32405f;font-size:15.5px;}
+  .chk{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:2px 22px 14px;margin:16px 0;box-shadow:0 1px 2px rgba(20,30,50,.05);}
+  .chk .head{display:flex;align-items:center;gap:12px;margin:16px 0 6px;}
+  .chk .num{flex:none;width:34px;height:34px;border-radius:50%;background:var(--blue);color:#fff;font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center;}
+  .chk .ttl{font-size:18px;font-weight:800;flex:1;letter-spacing:-0.01em;}
+  .chk .mini{font-size:14px;color:var(--blue-ink);font-weight:700;margin-top:10px;}
+  table.res{width:100%;border-collapse:collapse;margin:18px 0;font-size:15px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;}
+  table.res th,table.res td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--line);}
+  table.res th{background:var(--blue-soft);color:var(--blue-ink);font-size:13.5px;font-weight:800;}
+  table.res td.r{font-weight:800;white-space:nowrap;} .pass{color:var(--green);} .block{color:var(--red);} .warn{color:var(--amber);}
+  table.res tr:last-child td{border-bottom:none;}
+  table.res tr.good td{background:var(--green-soft);} table.res tr.bad td{background:#fdf1e3;}
+  .note{font-size:12.5px;color:var(--muted);}
+  footer{border-top:1px solid var(--line);margin-top:56px;padding-top:20px;color:var(--muted);font-size:13px;}
+  footer a{color:var(--blue);}
+  @media(max-width:560px){ h1{font-size:25px;} body{font-size:16px;} h2{font-size:20px;} .chk .ttl{font-size:16.5px;} table.res{font-size:13.5px;} table.res th,table.res td{padding:8px 8px;} }
+  @media print{
+    body{background:#fff;font-size:11.5pt;line-height:1.6;}
+    header.hero{background:#1f3a8c !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:34px 0;}
+    .key,.chk,.quote,.num,table.res th,table.res td,tr.good td,tr.bad td{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    h2{margin-top:26px;page-break-after:avoid;} .chk,.key,.quote,table.res{page-break-inside:avoid;}
+    footer{page-break-inside:avoid;} .wrap{max-width:none;padding:0 14mm 14mm;}
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">HandCaptcha · 실제 웹캠 재보정</p>
+    <h1>진짜 웹캠으로 해봤다<br>— 연습용 숫자 다시 맞추기</h1>
+    <p class="lede">그동안 검사는 <em>컴퓨터로 만든 연습용 데이터</em>로만 시험했어요. 이번에 <strong>진짜 사람 + 진짜 웹캠</strong>으로 처음 돌려봤더니, 어떤 검사는 진짜로 잘 통했고 어떤 검사는 웹에선 못 믿을 수준이었어요. 그래서 <strong>잘 통하는 것만 진짜 판정에 쓰기로</strong> 고쳤습니다.</p>
+    <p class="meta">읽는 데 약 6분 · ‘만들어서 때려봤다’의 실제 웹캠편</p>
+  </div>
+</header>
+<div class="wrap">
+
+  <h2><span class="n">0.</span>한 줄 요약</h2>
+  <div class="key">연습용 데이터로만 시험하던 검사들을 <b>진짜 웹캠으로 처음</b> 돌려봤어요. <b>‘빛 반사’와 ‘노이즈’ 검사는 진짜 사람에게 딱딱 통했고</b>, ‘센서 지문’과 ‘가상카메라 이름’ 검사는 <b>웹에선 못 믿을 수준</b>이라 진짜 사람을 억울하게 막았어요. 그래서 <b>웹에서 믿을 수 있는 것만 ‘판정’에 쓰고, 나머지는 ‘참고’로</b> 내렸습니다.</div>
+  <p class="note">* 이 글에서 자주 나오는 말 두 개만: <strong>‘노이즈’</strong>=진짜 카메라 사진에 자연스럽게 있는 미세한 <strong>지직거림(작은 얼룩)</strong>. · <strong>‘주입(=가짜 영상 끼워넣기)’</strong>=미리 찍어둔 영상을 카메라인 척 <strong>몰래 집어넣는 공격</strong>.</p>
+
+  <h2><span class="n">1.</span>왜 진짜로 해봤나 — 연습용 데이터의 함정</h2>
+  <p>앞 글들에서 검사를 만들고 공격해 봤다고 했죠. 그런데 그 실험은 전부 <strong>컴퓨터로 만든 ‘연습용’ 가짜 데이터</strong>로 한 거였어요. 연습용은 내가 규칙을 정해 만드니까, 검사가 <strong>너무 쉽게 잘 통하는 것처럼</strong> 보일 수 있어요.</p>
+  <div class="quote">비유: 내가 낸 문제로 내가 시험 보면 100점 나오죠. 진짜 실력은 <strong>남이 낸(현실) 문제</strong>로 봐야 알아요. 그래서 진짜 웹캠으로 쳐봤어요.</div>
+  <p>그래서 검사들을 하나로 합쳐 <strong>인터넷에 작은 시험용 서비스</strong>로 올리고, <strong>진짜 사람이 진짜 웹캠으로</strong> 손바닥을 대고 통과되나 봤어요. (진짜 쓰는 캡차는 안 건드리고, <strong>따로</strong> 만든 연습장이에요.)</p>
+
+  <h2><span class="n">2.</span>결과 — 뭐가 통하고 뭐가 안 통했나</h2>
+  <p class="sub">진짜 사람(본인)이 화면 밝기를 바꿔가며 세 번 해봤어요. 숫자는 검사 점수인데, <strong>1에 가까울수록 ‘진짜 사람/진짜 카메라’일 확률이 높다</strong>는 뜻이에요(0~1점).</p>
+  <table class="res">
+    <tr><th>검사</th><th>진짜 웹캠 결과</th><th>판정</th></tr>
+    <tr class="good"><td>빛 반사 (지금 비춘 색을 따라오나)</td><td class="r pass">늘 통과<br><span class="note">점수 0.89~0.94 (1에 가까움=좋음)</span></td><td>웹에서 <strong>믿을 만</strong> ✔</td></tr>
+    <tr class="good"><td>노이즈 있나 / 늘 같나</td><td class="r pass">늘 통과<br><span class="note">지직거림 충분·일정</span></td><td>웹에서 <strong>믿을 만</strong> ✔</td></tr>
+    <tr class="bad"><td>센서 지문 대조 <span class="note">(어려운 이름은 몰라도 돼요)</span></td><td class="r warn">들쭉날쭉<br><span class="note">0.54 → 0.30 → 0.06 (제멋대로)</span></td><td>웹에선 <strong>못 믿음</strong> ✘</td></tr>
+    <tr class="bad"><td>가상카메라 이름</td><td class="r warn">매번 ‘의심’<br><span class="note">진짜 사람인데</span></td><td>웹에선 <strong>오탐</strong> ✘</td></tr>
+  </table>
+  <div class="key"><b>핵심 한 줄:</b> 빛·노이즈 검사는 진짜 사람에게 <b>딱딱 통했고</b>, 센서 지문과 가상카메라 이름 검사는 <b>진짜 사람을 억울하게 막았다.</b></div>
+  <p class="note">* 본인 관찰: “눈으로 봐도 화면 빛에 따라 손 빛깔이 조금씩 달라진다.” — 바로 이게 ‘빛 반사’ 검사가 보는 신호예요. 사람 눈에도 보이니 진짜로 작동하는 거죠.</p>
+
+  <h2><span class="n">3.</span>왜 ‘센서 지문’이 웹에선 안 통했나</h2>
+  <p>센서 지문(앞 글 ‘②늘 같은 자리 얼룩’)은 <strong>아주 작고 미세한 점들</strong>이에요. 그런데 웹페이지는 손 조각을 서버로 보낼 때 <strong>그림을 확 줄여서</strong>(가로세로 16칸, 즉 <strong>작은 이모티콘만 한 크기</strong>로 뭉개서) 보내요. 개인정보·통신량 때문에요.</p>
+  <div class="quote">비유: <strong>지문</strong>은 아주 가는 골이라, 사진을 <strong>엄지손톱만 하게 확 줄이면</strong> 골이 뭉개져 <strong>사라져요.</strong> 센서 지문도 그래서 작게 줄이면 없어져요.</div>
+  <p>지문이 사라지니, 남은 건 피부·불빛 자국뿐이고 그건 등록할 때(흰 화면)와 검사할 때(색 번쩍임) <strong>서로 달라져요.</strong> 그래서 점수가 <strong>0.54 → 0.06처럼 들쭉날쭉</strong> 했어요. 진짜 센서 지문을 보려면 <strong>큰 그림·여러 장·통제된 조명</strong>이 필요한데, 그건 <strong>앱(설치 프로그램)</strong>에서나 돼요.</p>
+  <div class="key"><b>핵심 한 줄:</b> 센서 지문은 아주 가늘어서, 웹이 그림을 작게 줄여 보내면 뭉개져 사라진다 → 웹에선 못 쓰고, <b>앱에서만</b> 제대로 쓴다.</div>
+
+  <h2><span class="n">4.</span>왜 ‘가상카메라 이름’이 오탐났나</h2>
+  <p>이 검사는 카메라 이름에 ‘OBS·가상·vcam’ 같은 <strong>수상한 단어</strong>가 있나 봐요. 그런데 본인 카메라 이름은 <strong>‘USB HD Webcam’</strong> — 멀쩡한 이름이었어요. 그런데도 ‘의심’이 떴죠.</p>
+  <p>이유: 컴퓨터에 <strong>연결된 카메라 목록 전체</strong>를 봤는데, 공격 연구하느라 깔아둔 <strong>가상카메라(OBS)가 목록에 남아 있었어요.</strong> 즉 ‘<strong>지금 쓰는</strong> 카메라가 가짜’가 아니라 ‘<strong>컴퓨터에 가짜 카메라가 설치돼 있다</strong>’를 잡은 거예요.</p>
+  <div class="quote">비유: 책상에 장난감 총이 <strong>있다</strong>고 해서, 지금 <strong>그 총을 쓰는</strong> 건 아니잖아요. 깔아만 두고 안 쓰는 사람(스트리머·연구자)이 많아요.</div>
+  <p>게다가 진짜 나쁜 공격자는 이름만 <strong>멀쩡하게 바꾸면</strong> 이 검사를 피해요. 그러니 <strong>이름 검사로 사람을 막으면, 정상인만 막고 진짜 공격자는 놓쳐요.</strong> → 참고로만 써야 맞아요.</p>
+  <div class="key"><b>핵심 한 줄:</b> 이름 검사는 <b>깔아만 둔</b> 가짜 카메라에도 반응하고, 진짜 공격자는 이름만 바꾸면 피한다 → 막는 데 쓰면 안 되고 참고로만.</div>
+
+  <h2><span class="n">5.</span>그래서 어떻게 고쳤나 — ‘판정’과 ‘참고’를 나눔</h2>
+  <p>처음엔 검사 여섯 개를 <strong>전부 통과해야</strong> 합격으로 했더니, <strong>진짜 사람이 막혔어요.</strong> 그래서 이렇게 나눴어요.</p>
+  <ul>
+    <li><strong>판정(합격/불합격을 실제로 가름):</strong> 빛 반사 · 노이즈 있나 · 노이즈 늘 같나 → <strong>웹에서 진짜로 믿을 수 있는</strong> 셋.</li>
+    <li><strong>참고(보여만 주고 막진 않음):</strong> 센서 지문 · 가상카메라 이름 · <strong>기기 도장</strong>(=이 기기가 진짜 그 기기가 맞다고 확인해 주는 표시) → <strong>앱에선 제대로 막는</strong> 신호들(웹에선 참고).</li>
+  </ul>
+  <p>이렇게 고치고 <strong>같은 사람·같은 웹캠</strong>으로 다시 하니 <strong>‘통과(진짜 촬영)’</strong>가 떴어요. 그러면서도 <strong>미리 녹화한 주입 영상은 ‘빛 반사’에서 그대로 막혀요.</strong> 억울한 합격 거부만 없앤 거예요.</p>
+  <div class="key"><b>핵심 한 줄:</b> <b>웹에서 믿을 수 있는 것(빛·노이즈)만 합격을 가르고</b>, 앱급 신호(지문·도장)는 참고로 내렸다. 그랬더니 진짜 사람은 통과, 주입은 여전히 차단.</div>
+
+  <h2><span class="n">6.</span>그래서 결론 — 웹의 한계선</h2>
+  <ul>
+    <li>웹 캡차가 촬영 진위로 막을 수 있는 선은 <strong>‘지어낸 가짜·미리 녹화한 주입’까지</strong>예요(빛·노이즈로 막음).</li>
+    <li>그 너머 — <strong>지금 빛을 실시간으로 훔쳐보며 만드는</strong> 최상위 공격(예: 화면 색이 바뀌는 걸 실시간으로 엿보며 그에 맞춰 <strong>가짜 손 영상을 즉석에서 그려내는</strong> 것) — 은 웹만으론 못 막아요. <strong>앱 수준의 ‘진짜 카메라 도장(= 센서 지문 등록 + 기기 도장)’</strong>이 있어야 잠겨요.</li>
+    <li>이 결론이 <strong>연습용 실험</strong>과 <strong>진짜 웹캠</strong> <strong>양쪽에서 똑같이</strong> 나왔어요. 그래서 믿을 만해요.</li>
+  </ul>
+  <div class="key" style="border-left-color:var(--amber);background:var(--amber-soft);">
+    <b style="color:var(--amber);">전체 핵심 한 줄:</b> 진짜 웹캠으로 처음 쳐보니 <b>빛·노이즈 검사는 진짜 사람에게 통했고</b>, 센서 지문·이름 검사는 웹에선 못 믿을 수준이었다. <b>믿을 수 있는 것만 판정에 쓰니</b> 진짜 사람은 통과, 주입은 차단. 그 너머는 <b>앱의 ‘진짜 카메라 도장’</b>이 필요하다.
+  </div>
+
+  <footer>
+    👈 앞 이야기: <a href="index.html">공격과 방어</a> · <a href="passive.html">수동 검사</a> · <a href="liveness.html">‘멈춰!’ 능동 검사</a> · <a href="injection.html">가상 카메라 주입 대응</a> · <a href="capture.html">만들어서 때려봤다</a><br>
+    실제 웹캠 재보정 설명 자료 · 교육·설명 목적
+  </footer>
+</div>
+</body>
+</html>

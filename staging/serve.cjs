@@ -66,7 +66,11 @@ const server = http.createServer(async (req, res) => {
             //  - platform attestation: no such token exists in a plain browser.
             const K = b.deviceId && enrolled.get(b.deviceId);
             const prnuRes = K ? prnu.verify(frames, K, 0) : { ok: true, pce: null, why: null, note: 'not_enrolled' };
-            const vc = vcam.enumerationSuspicious(b.devices || (b.camera ? [{ kind: 'videoinput', label: b.camera, groupId: 'g', deviceId: 'd' }] : []));
+            const devs = (b.devices && b.devices.length) ? b.devices : (b.camera ? [{ kind: 'videoinput', label: b.camera, groupId: 'g', deviceId: 'd' }] : []);
+            const vcAll = vcam.enumerationSuspicious(devs);
+            const activeVirtual = vcam.isVirtualName(b.camera);   // is the ACTIVE camera itself virtual? (strong)
+            const vc = { suspicious: vcAll.suspicious, reasons: vcAll.reasons, activeVirtual,
+                         otherVirtualPresent: vcAll.reasons.includes('virtual_name') && !activeVirtual };
             const att = b.attest ? attest.verify(b.attest, attest.hmacVerifier(MOCK_KEY))
                                  : { ok: true, why: null, note: 'web_no_platform_attestation' };
             const passed = strict ? (content.ok && prnuRes.ok && !vc.suspicious && att.ok) : content.ok;
