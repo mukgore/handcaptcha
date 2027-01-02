@@ -10,8 +10,9 @@
 - `public/injection.html` — 후속편: 가상 카메라 주입(‘가짜 창문’) 대응 조사 설명 페이지.
 - `public/capture.html` — 후속편: 촬영 진위 검사(③④⑤) 구현·주입 공격 실험(‘만들어서 때려봤다’) 설명 페이지.
 - `public/recalibration.html` — 후속편: 실제 웹캠 재보정(‘진짜로 해봤다’) — 웹에서 믿을 수 있는 검사만 판정에 쓰게 된 과정 설명 페이지. (실험 기록: `docs/recalibration_2027-01-02.md`, 데모 서비스: `staging/`.)
+- `public/stamp.html` — 후속편: 기기·카메라 증명(‘진짜 카메라 도장은 어떻게 받나 — 빼낼 수 없는 열쇠’) — WebAuthn/App Attest/Play Integrity 원리·과정 설명 페이지. (실제 WebAuthn 데모: `staging/webauthn.cjs`.)
 - `public/figures/` — 그림(개요도, 입력 영상, 블라인드, 손 모델, 화면 등).
-- `public/handcaptcha_easy_explain.pdf` / `public/handcaptcha_passive_explain.pdf` / `public/handcaptcha_liveness_explain.pdf` / `public/handcaptcha_injection_explain.pdf` / `public/handcaptcha_capture_explain.pdf` / `public/handcaptcha_recalibration_explain.pdf` — 여섯 설명의 인쇄용 PDF(Chromium `print`로 렌더).
+- `public/handcaptcha_easy_explain.pdf` / `public/handcaptcha_passive_explain.pdf` / `public/handcaptcha_liveness_explain.pdf` / `public/handcaptcha_injection_explain.pdf` / `public/handcaptcha_capture_explain.pdf` / `public/handcaptcha_recalibration_explain.pdf` / `public/handcaptcha_stamp_explain.pdf` — 일곱 설명의 인쇄용 PDF(Chromium `print`로 렌더).
 - `serve.cjs` — 의존성 없는 정적 파일 서버. `PORT`(기본 10000)에서 `public/`을 서빙.
 
 ## 로컬 실행

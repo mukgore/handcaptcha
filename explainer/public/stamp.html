@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>진짜 카메라 도장은 어떻게 받나 — 빼낼 수 없는 열쇠</title>
+<style>
+  :root{
+    --ink:#2a2220; --muted:#6f645f; --line:#eee0db; --bg:#fbf6f4; --card:#ffffff;
+    --seal:#b0322e; --seal-soft:#f7e3e1; --seal-ink:#85231f;
+    --green:#1f8a5b; --green-soft:#e6f5ed; --red:#c23a4a; --amber:#a8731a; --amber-soft:#f7f0df;
+  }
+  *{box-sizing:border-box;} html{-webkit-text-size-adjust:100%;}
+  body{margin:0;background:var(--bg);color:var(--ink);line-height:1.75;
+    font-family:'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic','NanumGothic',system-ui,sans-serif;
+    font-size:17px;letter-spacing:-0.01em;}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px 80px;}
+  header.hero{background:linear-gradient(160deg,#7c211e,#b0322e);color:#fff;padding:52px 0 44px;}
+  header.hero .wrap{padding-bottom:0;}
+  .kicker{font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:#f0c5c2;margin:0 0 12px;}
+  h1{font-size:31px;line-height:1.3;margin:0 0 14px;font-weight:800;letter-spacing:-0.02em;}
+  .lede{font-size:17.5px;color:#f4d9d7;margin:0;max-width:650px;}
+  .meta{margin-top:22px;font-size:13.5px;color:#e6b3b0;}
+  h2{font-size:23px;font-weight:800;margin:46px 0 4px;letter-spacing:-0.02em;}
+  h2 .n{display:inline-block;min-width:1.9em;color:var(--seal);}
+  p{margin:14px 0;} ul{margin:14px 0;padding-left:22px;} li{margin:7px 0;} strong{font-weight:700;}
+  .sub{color:var(--muted);margin-top:2px;}
+  .key{border-left:5px solid var(--seal);background:var(--seal-soft);border-radius:10px;padding:13px 18px;margin:18px 0;font-weight:600;}
+  .key b{color:var(--seal-ink);}
+  .quote{border-left:3px dashed var(--seal);background:#fbeeec;border-radius:8px;padding:10px 16px;margin:14px 0;color:#6a3a37;font-size:15.5px;}
+  .steps{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 22px 16px;margin:18px 0;box-shadow:0 1px 2px rgba(40,20,20,.05);}
+  .step{display:flex;gap:13px;margin:15px 0;}
+  .step .num{flex:none;width:30px;height:30px;border-radius:50%;background:var(--seal);color:#fff;font-weight:800;font-size:15px;display:flex;align-items:center;justify-content:center;}
+  .step .tx{flex:1;} .step .tx b{color:var(--seal-ink);}
+  table.res{width:100%;border-collapse:collapse;margin:18px 0;font-size:15px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;}
+  table.res th,table.res td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--line);}
+  table.res th{background:var(--seal-soft);color:var(--seal-ink);font-size:13.5px;font-weight:800;}
+  table.res tr:last-child td{border-bottom:none;}
+  .note{font-size:12.5px;color:var(--muted);}
+  footer{border-top:1px solid var(--line);margin-top:56px;padding-top:20px;color:var(--muted);font-size:13px;}
+  footer a{color:var(--seal);}
+  @media(max-width:560px){ h1{font-size:24px;} body{font-size:16px;} h2{font-size:20px;} table.res{font-size:13.5px;} table.res th,table.res td{padding:8px 8px;} }
+  @media print{
+    body{background:#fff;font-size:11.5pt;line-height:1.6;}
+    header.hero{background:#7c211e !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:34px 0;}
+    .key,.quote,.steps,.num,.step .num,table.res th,table.res td{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    h2{margin-top:26px;page-break-after:avoid;} .steps,.key,.quote,table.res{page-break-inside:avoid;}
+    footer{page-break-inside:avoid;} .wrap{max-width:none;padding:0 14mm 14mm;}
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">HandCaptcha · 기기·카메라 증명</p>
+    <h1>진짜 카메라 도장은<br>어떻게 받나 — 빼낼 수 없는 열쇠</h1>
+    <p class="lede">앞 글에서 ‘실시간 훔쳐보기’ 공격은 웹만으론 못 막고 <em>‘진짜 카메라 도장’</em>이 있어야 잠긴다고 했죠. 그 도장이 <strong>실제로 어떻게 만들어지고, 어떻게 받는지</strong> 풀어볼게요.</p>
+    <p class="meta">읽는 데 약 6분 · ‘진짜로 해봤다’의 다음 이야기</p>
+  </div>
+</header>
+<div class="wrap">
+
+  <h2><span class="n">0.</span>한 줄 요약</h2>
+  <div class="key">‘도장’은 기기 안에 박힌 <b>빼낼 수 없는 비밀 열쇠</b>로 만든 서명이에요. 그 서명은 <b>그 기기만</b> 만들 수 있고, <b>제조사(애플·구글)</b>가 “진짜 우리 기기가 맞다”고 보증해 줘요. 서버가 매번 <b>1회용 암호</b>를 주고 그걸 기기가 서명하게 해서, <b>복사도 미리 만들기도</b> 안 되게 합니다.</div>
+
+  <h2><span class="n">1.</span>왜 도장이 필요했나</h2>
+  <p>앞 글들에서, 빛·노이즈 검사로 <strong>지어낸 가짜와 미리 녹화한 주입</strong>은 막았어요. 그런데 딱 하나 — <strong>지금 화면 빛을 실시간으로 훔쳐보며 가짜 손을 그려내는</strong> 최상위 공격 — 은 서버가 보는 조각만으론 진짜랑 똑같아 보여서 못 막았죠.</p>
+  <p>이걸 막으려면 질문을 바꿔야 해요. “이 <strong>영상</strong>이 진짜야?”가 아니라 “이 영상이 <strong>진짜 그 사람의 진짜 기기·카메라</strong>에서 나왔어?”를 물어야 해요. 그 ‘진짜 기기’임을 증명하는 게 <strong>도장</strong>이에요.</p>
+
+  <h2><span class="n">2.</span>핵심 원리 — 빼낼 수 없는 열쇠</h2>
+  <p>요즘 폰·노트북 안에는 <strong>작은 보안 칩(금고)</strong>이 있어요. 공장에서 만들 때 그 금고 안에 <strong>비밀 열쇠</strong>를 넣는데, 이 열쇠는 <strong>금고 밖으로 절대 못 나와요.</strong> 열쇠로 <strong>서명(도장 찍기)</strong>은 할 수 있지만, 열쇠 자체를 <strong>복사해 훔치는 건 안 돼요.</strong></p>
+  <div class="quote">비유: 은행 금고 안의 <strong>도장</strong> 같아요. 손님은 서류를 넣어 <strong>도장을 찍어 달라</strong> 할 수는 있지만, <strong>도장 자체를 꺼내 갈 수는 없어요.</strong> 그래서 그 도장 자국은 그 금고에서만 나와요.</div>
+  <p><strong>여기서 중요한 것 두 가지</strong>부터 짚고 갈게요.</p>
+  <ul>
+    <li><strong>열쇠는 짝꿍이 둘이에요.</strong> ① <strong>비밀 열쇠</strong> — 금고 안에 숨어 있고 <strong>도장을 찍는 용</strong>(절대 안 나옴). ② <strong>공개 열쇠</strong> — 누구나 볼 수 있고, 찍힌 도장이 <strong>진짜인지 확인하는 용</strong>. 비밀 열쇠로 찍은 도장은 <strong>짝꿍인 공개 열쇠로만</strong> “진짜다”를 확인할 수 있어요. (뒤 4단계에서 이 공개 열쇠를 써요.)</li>
+    <li><strong>‘서명’ = ‘도장 찍기’</strong>예요. 사인(이름 쓰기)이 아니라, 열쇠로 <strong>전자 도장을 쾅 찍는</strong> 걸 서명이라고 불러요.</li>
+  </ul>
+  <div class="key"><b>핵심 한 줄:</b> 기기 안 금고엔 <b>비밀 열쇠(도장 찍기용)</b>가, 밖엔 <b>짝꿍 공개 열쇠(확인용)</b>가 있다. 그 기기만 찍는 <b>고유한 도장 자국(=서명)</b>이 나온다.</div>
+
+  <h2><span class="n">3.</span>도장 받는 과정 — 4단계</h2>
+  <p class="sub">핵심은 서버가 <strong>매번 다른 1회용 암호</strong>를 주고, 기기가 그걸 서명하게 하는 거예요. (‘주고받기’ 방식)</p>
+  <div class="steps">
+    <div class="step"><span class="num">1</span><div class="tx"><b>서버 → 기기:</b> “오늘의 1회용 암호는 <strong>7F3A</strong>야” (매번 새 숫자라서 미리 못 만들어요.)</div></div>
+    <div class="step"><span class="num">2</span><div class="tx"><b>기기(금고):</b> 그 암호에 <strong>빼낼 수 없는 열쇠로 도장</strong>을 찍어요. (지문·Face ID·PIN으로 잠금 풀 때만.)</div></div>
+    <div class="step"><span class="num">3</span><div class="tx"><b>기기 → 서버:</b> 도장 자국 + <strong>제조사 확인서</strong>(“이건 진짜 우리 기기의 도장”)를 같이 보내요.</div></div>
+    <div class="step"><span class="num">4</span><div class="tx"><b>서버 검증:</b> 아까 그 <strong>짝꿍 공개 열쇠</strong>로 도장과 확인서가 맞는지 확인 → <strong>진짜 기기 통과.</strong></div></div>
+  </div>
+  <div class="quote">비유: 선생님(서버)이 <strong>칠판에 오늘의 암호</strong>를 적고, 학생(기기)이 그 암호를 <strong>자기 지장을 찍어</strong> 제출해요. 미리 준비한 종이는 <strong>오늘 암호</strong>가 없어서 못 내요. 지장은 <strong>그 학생만</strong> 찍을 수 있고요.</div>
+  <div class="key"><b>핵심 한 줄:</b> <b>1회용 암호</b> 덕분에 미리 녹화·재사용이 안 되고, <b>빼낼 수 없는 열쇠</b> 덕분에 복사가 안 된다.</div>
+
+  <h2><span class="n">4.</span>폰·노트북·웹 — 실제 이름</h2>
+  <div class="key">기기마다 방법이 따로 있는데, <b>아이폰·안드로이드 앱의 도장이 제일 세고, 웹(패스키)은 그보다 약해요.</b> (이름은 몰라도 돼요.)</div>
+  <table class="res">
+    <tr><th>환경</th><th>도장 이름 <span class="note">(몰라도 됨)</span></th><th>무엇을 보증</th></tr>
+    <tr><td>아이폰·아이패드</td><td class="note">App Attest</td><td>진짜 애플 기기 + 진짜 내 앱 + 변조 아님</td></tr>
+    <tr><td>안드로이드</td><td class="note">Play Integrity</td><td>진짜 기기 + 정품 앱 + (해킹·루팅 아님)</td></tr>
+    <tr><td>웹(브라우저)</td><td class="note">패스키(WebAuthn)</td><td>“이 기기가 맞다”까지 <strong>(앱보단 약함)</strong></td></tr>
+  </table>
+  <p class="note">* ‘패스키’는 요즘 지문·Face ID로 로그인하는 그거예요. 원리가 똑같이 ‘빼낼 수 없는 열쇠로 서명(도장 찍기)’이에요.</p>
+
+  <h2><span class="n">5.</span>도장도 못 하는 것 — 카메라는 따로 묶어야</h2>
+  <p>도장이 증명하는 건 <strong>“진짜 기기”</strong>까지예요. <strong>“지금 들어온 이 카메라 영상이 진짜 그 카메라에서 나왔다”</strong>까지는 도장 혼자 증명 못 해요. 그래서 <strong>두 개를 같이</strong> 써요.</p>
+  <ul>
+    <li><strong>도장(기기 증명):</strong> “이건 진짜 내 폰이다.”</li>
+    <li><strong>센서 지문 등록(카메라 증명):</strong> “이 영상은 진짜 그 폰 카메라에서 나왔다.” <span class="note">(= 카메라마다 있는 ‘늘 같은 자리 얼룩’으로 진짜 그 카메라인지 확인하는 방법 — 앞 글 참고)</span></li>
+  </ul>
+  <p>둘을 <strong>동시에</strong> 요구하면, 실시간 훔쳐보기 공격자는 <strong>피해자의 진짜 폰 + 그 폰 카메라</strong>를 <strong>둘 다</strong> 가져야 해서 비용이 확 올라가요.</p>
+  <div class="key"><b>핵심 한 줄:</b> 도장=‘진짜 기기’, 센서 지문=‘진짜 카메라’. <b>둘을 같이</b> 묶어야 실시간 훔쳐보기까지 잠긴다.</div>
+
+  <h2><span class="n">6.</span>우리가 실제로 해본 것 (+ 남은 한계)</h2>
+  <p>웹에서 가능한 선까지 <strong>진짜로 만들어 봤어요.</strong> 데모 페이지에 <strong>패스키 도장</strong>을 붙여서: ① 기기에 패스키를 <strong>등록</strong>하고, ② 서버의 1회용 암호에 <strong>지문·Face ID로 서명</strong>하면, 서버가 그 서명을 <strong>검증</strong>해요. 가짜 서명이나 지난 암호는 <strong>딱 걸러집니다.</strong></p>
+  <ul>
+    <li><strong>여기까지 된 것:</strong> “이 기기의 금고 열쇠가 <strong>지금</strong> 서명했다”(이걸 <strong>기기 바인딩</strong> = <strong>‘이 기기에 딱 묶어둠’</strong>이라고 해요).</li>
+    <li><strong>더 필요한 것:</strong> “<strong>진짜 애플/구글 정품</strong> 기기”까지 보려면 제조사 <strong>확인서 체인</strong>(= 확인서가 <strong>줄줄이 이어진 것</strong>을 끝까지 따라가며 진짜인지 검사)을 더 봐야 해요 — 그건 앱에서 잘 돼요.</li>
+    <li><strong>끝까지 남는 위협:</strong> 누가 <strong>기기를 통째로 장악</strong>(<strong>탈옥</strong> = 폰 보안을 강제로 뚫어 여는 것 + 금고 뜯기)하면 도장도 뚫려요. 다만 이건 <strong>한 명을 노린 아주 비싼 공격</strong>이라, 대량 로봇엔 비현실적 — 그게 실용적인 천장이에요.</li>
+  </ul>
+  <div class="key" style="border-left-color:var(--amber);background:var(--amber-soft);">
+    <b style="color:var(--amber);">전체 핵심 한 줄:</b> ‘진짜 카메라 도장’은 <b>빼낼 수 없는 기기 열쇠로 1회용 암호에 서명</b>하고 <b>제조사가 보증</b>하는 것. 도장(진짜 기기) + 센서 지문(진짜 카메라)을 <b>같이</b> 묶으면 실시간 훔쳐보기까지 막힌다. 남는 건 <b>기기 완전 장악</b>뿐.
+  </div>
+
+  <footer>
+    👈 앞 이야기: <a href="index.html">공격과 방어</a> · <a href="passive.html">수동 검사</a> · <a href="liveness.html">‘멈춰!’ 능동 검사</a> · <a href="injection.html">가상 카메라 주입 대응</a> · <a href="capture.html">만들어서 때려봤다</a> · <a href="recalibration.html">실제 웹캠 재보정</a><br>
+    기기·카메라 증명(‘진짜 카메라 도장’) 설명 자료 · 교육·설명 목적
+  </footer>
+</div>
+</body>
+</html>
